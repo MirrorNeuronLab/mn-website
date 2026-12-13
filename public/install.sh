@@ -16,7 +16,7 @@ fi
 exec 3>&1
 
 # =============================================================================
-# COMPONENT VERSION AND IMAGE DEFAULTS — EDIT HERE
+# MirrorNeuron <2.0.2>
 # =============================================================================
 # These are the installer defaults, grouped by installation source so a release
 # can advance one component without silently changing the others. A matching
