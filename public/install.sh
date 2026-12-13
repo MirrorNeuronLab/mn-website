@@ -2,67 +2,8 @@
 
 set -euo pipefail
 
-# Client-only installs use the published Wasm components. Local development
-# builds them from the Rust checkouts. The other production roles use the
-# runtime installer below until their own release.
-mn_public_client_version='v2.0.1'
-mn_public_client_sha256='d58eae93c7f0122c64af43dc70e90b85c671018efea69ca61f5ae01be1c4556b'
-mn_public_mode=${MN_INSTALL_MODE:-}
-mn_public_next_mode=N
-mn_public_client=N
-for mn_public_arg in "$@"; do
-  if [ "$mn_public_next_mode" = Y ]; then
-    mn_public_mode=$mn_public_arg
-    mn_public_next_mode=N
-  fi
-  case "$mn_public_arg" in
-    --no-runtime) mn_public_client=Y ;;
-    --mode) mn_public_next_mode=Y ;;
-    --mode=*) mn_public_mode=${mn_public_arg#--mode=} ;;
-  esac
-done
-case "$mn_public_mode:${MN_ENV:-prod}" in
-  local:*|:dev|:development) mn_public_client=Y ;;
-esac
-if [ "$mn_public_client" = Y ]; then
-  mn_public_run_client() (
-    set -eu
-    asset="install-client-$mn_public_client_version.sh"
-    source_script=${BASH_SOURCE[0]:-}
-    case "$source_script" in /dev/fd/*|/dev/stdin|/proc/self/fd/*) source_script= ;; esac
-    if [ -z "$source_script" ] && [ -z "${BASH_EXECUTION_STRING:-}" ]; then
-      # Consume the full curl stream so its writer can close successfully.
-      cat >/dev/null
-    fi
-    if [ -n "$source_script" ] && [ -f "$(dirname "$source_script")/$asset" ]; then
-      installer="$(dirname "$source_script")/$asset"
-    else
-      installer=$(mktemp "${TMPDIR:-/tmp}/mn-client-install.XXXXXXXX")
-      trap 'rm -f "$installer"' EXIT
-      curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 \
-        "https://mirrorneuron.io/$asset" -o "$installer"
-    fi
-    if command -v shasum >/dev/null; then
-      actual=$(shasum -a 256 "$installer")
-    else
-      actual=$(sha256sum "$installer")
-    fi
-    if [ "${actual%% *}" != "$mn_public_client_sha256" ]; then
-      echo "Client installer failed checksum verification." >&2
-      exit 1
-    fi
-    if [ -z "$source_script" ]; then
-      MN_INSTALL_STREAM_NAME=install.sh "$BASH" "$installer" "$@" </dev/null
-    else
-      MN_INSTALL_STREAM_NAME=install.sh "$BASH" "$installer" "$@"
-    fi
-  )
-  mn_public_run_client "$@"
-  exit
-fi
-
-# Keep a streamed Linux installer available if it has to restart in the
-# Docker group after provisioning the engine. The stream itself is one-shot.
+# Give streamed Linux installs a script path while keeping the streamed
+# invocation's name and asset lookup behavior.
 if [ -z "${BASH_SOURCE[0]:-}" ] && [ -z "${BASH_EXECUTION_STRING:-}" ] && [ "$(uname -s)" = "Linux" ]; then
   mn_streamed_installer="$(mktemp "${TMPDIR:-/tmp}/mn-install.XXXXXX")"
   trap 'rm -f "$mn_streamed_installer"' EXIT
@@ -81,24 +22,36 @@ exec 3>&1
 # can advance one component without silently changing the others. A matching
 # command-line option or component environment variable still takes precedence.
 #
-# Pip-installed add-ons are deliberately single-sourced in
-# package-index/python-packages.toml. MN_DEFAULT_AGENT_PACKAGE_INDEX_VERSION
-# selects that indexed inventory; do not duplicate its individual package pins
-# here.
+# Every artifact comes from the public GAR project below, each with its own
+# version: Podman images (Core, Membrane), generic packages (Wasm clients, the
+# web UI proxy, mn-sdk binaries, mn-motifs, mn-skills-wasm), the npm Web UI and
+# the agent-skills pip index (mn-sdk wheel, skills). Skills are not installed
+# here: the runtime installs them on demand from the versioned
+# package-index/python-packages.toml that MN_DEFAULT_AGENT_PACKAGE_INDEX_VERSION
+# selects. Do not duplicate its individual package pins here.
 
 # MirrorNeuron releases by installation source.
-# Core is a GAR Docker image.
-MN_DEFAULT_CORE_VERSION="${MN_DEFAULT_CORE_VERSION:-v1.4.1}"
-# SDK, CLI, and API are pip packages.
-MN_DEFAULT_PYTHON_SDK_VERSION="${MN_DEFAULT_PYTHON_SDK_VERSION:-v1.4.23}"
-MN_DEFAULT_CLI_VERSION="${MN_DEFAULT_CLI_VERSION:-v1.4.13}"
-MN_DEFAULT_API_VERSION="${MN_DEFAULT_API_VERSION:-v1.4.15}"
+# Core is a GAR Podman image.
+MN_DEFAULT_CORE_VERSION="${MN_DEFAULT_CORE_VERSION:-v2.0.2}"
+# The native client has its own release line.
+MN_DEFAULT_CLIENT_VERSION="${MN_DEFAULT_CLIENT_VERSION:-v2.0.2}"
+# mn-sdk: native host binaries and the Linux worker CLI (GAR generic mn-sdk)
+# plus the authoring wheel (agent-skills pip index), always the same version.
+MN_DEFAULT_SDK_VERSION="${MN_DEFAULT_SDK_VERSION:-v0.1.2}"
+# The mn-motifs workflow catalog (GAR generic mn-motifs).
+MN_DEFAULT_MOTIFS_VERSION="${MN_DEFAULT_MOTIFS_VERSION:-v2.0.2}"
+# The mn-skills WIT components and components.json (GAR generic mn-skills-wasm).
+# The runtime fetches components on demand; install.sh only records the version.
+MN_DEFAULT_SKILLS_WASM_VERSION="${MN_DEFAULT_SKILLS_WASM_VERSION:-v2.0.2}"
+MN_DEFAULT_CLI_VERSION="${MN_DEFAULT_CLI_VERSION:-v2.0.2}"
+MN_DEFAULT_API_VERSION="${MN_DEFAULT_API_VERSION:-v2.0.2}"
+MN_DEFAULT_WEB_UI_SERVER_VERSION="${MN_DEFAULT_WEB_UI_SERVER_VERSION:-v2.0.2}"
 # Web UI is a GAR npm package (the installer strips the leading `v`).
-MN_DEFAULT_WEB_UI_VERSION="${MN_DEFAULT_WEB_UI_VERSION:-v1.4.3}"
+MN_DEFAULT_WEB_UI_VERSION="${MN_DEFAULT_WEB_UI_VERSION:-v2.0.2}"
 # Additional pip packages are selected from the versioned package index.
-MN_DEFAULT_AGENT_PACKAGE_INDEX_VERSION="${MN_DEFAULT_AGENT_PACKAGE_INDEX_VERSION:-v1.4.31}"
-# Membrane v2 context engine is a GAR Docker image.
-MN_DEFAULT_MEMBRANE_CONTEXT_ENGINE_VERSION="${MN_DEFAULT_MEMBRANE_CONTEXT_ENGINE_VERSION:-v1.4.0}"
+MN_DEFAULT_AGENT_PACKAGE_INDEX_VERSION="${MN_DEFAULT_AGENT_PACKAGE_INDEX_VERSION:-v2.0.2}"
+# Membrane v2 context engine is a GAR Podman image.
+MN_DEFAULT_MEMBRANE_CONTEXT_ENGINE_VERSION="${MN_DEFAULT_MEMBRANE_CONTEXT_ENGINE_VERSION:-v2.0.2}"
 
 # Google Artifact Registry coordinates.
 MN_DEFAULT_CORE_GAR_PROJECT="${MN_DEFAULT_CORE_GAR_PROJECT:-mirrorneuron-public-packages}"
@@ -112,28 +65,16 @@ MN_DEFAULT_PYTHON_GAR_REPOSITORY="${MN_DEFAULT_PYTHON_GAR_REPOSITORY:-agent-skil
 MN_DEFAULT_WEB_UI_GAR_NPM_REPOSITORY="${MN_DEFAULT_WEB_UI_GAR_NPM_REPOSITORY:-mirrorneuron-npm}"
 MN_DEFAULT_WEB_UI_NPM_REGISTRY="${MN_DEFAULT_WEB_UI_NPM_REGISTRY:-https://us-central1-npm.pkg.dev/mirrorneuron-public-packages/mirrorneuron-npm/}"
 
-# Docker images started directly by the installer or generated Compose config.
-MN_DEFAULT_REDIS_IMAGE="${MN_DEFAULT_REDIS_IMAGE:-redis:8}"
-MN_DEFAULT_WEB_UI_IMAGE="${MN_DEFAULT_WEB_UI_IMAGE:-node:22-alpine}"
+# Podman images started directly by the installer or generated Compose config.
+MN_DEFAULT_REDIS_IMAGE="${MN_DEFAULT_REDIS_IMAGE:-docker.io/library/redis:8}"
 # These upstream images intentionally retain their existing mutable `latest`
 # policy. Replace `latest` with a release tag or digest here to pin them.
-MN_DEFAULT_SYNCTHING_IMAGE="${MN_DEFAULT_SYNCTHING_IMAGE:-syncthing/syncthing:latest}"
-MN_DEFAULT_OPENSHELL_SANDBOX_IMAGE="${MN_DEFAULT_OPENSHELL_SANDBOX_IMAGE:-ghcr.io/nvidia/openshell/sandbox:latest}"
+MN_DEFAULT_SYNCTHING_IMAGE="${MN_DEFAULT_SYNCTHING_IMAGE:-docker.io/syncthing/syncthing:latest}"
 # Keep the OpenShell gateway and supervisor on matching releases so the
 # gateway can extract /openshell-sandbox at startup.
-MN_DEFAULT_OPENSHELL_VERSION="${MN_DEFAULT_OPENSHELL_VERSION:-v0.0.47}"
 MN_DEFAULT_OPENSHELL_GATEWAY_IMAGE="${MN_DEFAULT_OPENSHELL_GATEWAY_IMAGE:-ghcr.io/nvidia/openshell/gateway:0.0.47}"
-MN_DEFAULT_OPENSHELL_SUPERVISOR_IMAGE="${MN_DEFAULT_OPENSHELL_SUPERVISOR_IMAGE:-ghcr.io/nvidia/openshell/supervisor:0.0.47}"
-
-# Docker Model Runner's NVIDIA source build.
-MN_DEFAULT_DOCKER_MODEL_PLUGIN_PACKAGE="${MN_DEFAULT_DOCKER_MODEL_PLUGIN_PACKAGE:-docker-model-plugin}"
-# Empty preserves the OS package repository’s selected version. Set an exact
-# package version here when the Ubuntu Docker repository is pinned.
-MN_DEFAULT_DOCKER_MODEL_PLUGIN_VERSION="${MN_DEFAULT_DOCKER_MODEL_PLUGIN_VERSION:-}"
-MN_DEFAULT_NVIDIA_LLAMA_CPP_BUILD="${MN_DEFAULT_NVIDIA_LLAMA_CPP_BUILD:-b10524}"
-MN_DEFAULT_NVIDIA_LLAMA_CPP_IMAGE="${MN_DEFAULT_NVIDIA_LLAMA_CPP_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-cuda13-b10524}"
-MN_DEFAULT_NVIDIA_MODEL_RUNNER_IMAGE="${MN_DEFAULT_NVIDIA_MODEL_RUNNER_IMAGE:-docker/model-runner:local-cuda-b10524}"
-MN_DEFAULT_NVIDIA_MODEL_RUNNER_BUILD_VERSION="${MN_DEFAULT_NVIDIA_MODEL_RUNNER_BUILD_VERSION:-v1.2.6-local-b10524}"
+# The WAC release and the platform digests in mn_install_wac are one pin.
+MN_WAC_VERSION="v0.12.0"
 
 # Python toolchain. Leave MN_DEFAULT_UV_VERSION empty to preserve the upstream
 # installer’s current-release behavior; set it to a uv release to pin it.
@@ -144,31 +85,30 @@ MN_DEFAULT_UV_VERSION="${MN_DEFAULT_UV_VERSION:-}"
 # Model artifacts referenced by generated Compose configuration.
 MN_DEFAULT_LLM_MODEL_RUNNER_MODEL="${MN_DEFAULT_LLM_MODEL_RUNNER_MODEL:-nemotron-3.5-bolt-e4b:q4_k_m}"
 
+MN_INSTALL_MODE_EXPLICIT=N
+if [ -n "${MN_INSTALL_MODE:-}" ]; then MN_INSTALL_MODE_EXPLICIT=Y; fi
 MN_INSTALL_MODE="${MN_INSTALL_MODE:-binary}"
-MN_INSTALL_MODE_EXPLICIT="N"
 MN_INSTALL_HELP_REQUESTED="N"
 MN_INSTALL_HELP_ALL="N"
 MN_INSTALL_VERBOSE="${MN_INSTALL_VERBOSE:-N}"
 MN_INSTALL_RESET="N"
 MN_INSTALL_DETECT_ONLY="N"
-MN_INSTALL_START_DOCKER="N"
+MN_INSTALL_START_PODMAN="N"
+MN_INSTALL_CONNECT_COMMAND=""
 MN_NO_RUNTIME="N"
 MN_RUNTIME_ONLY="N"
 MN_INSTALL_ROLE="full"
-MN_BUILD_MEMBRANE="N"
-MN_BUILD_MEMBRANE_DIR=""
-MN_MEMBRANE_BUILD_PREPARED="N"
 # The installer release has its own tag. It selects the versioned support
 # snapshot while the component pins above select each published artifact.
-MN_DEFAULT_INSTALL_VERSION="${MN_DEFAULT_INSTALL_VERSION:-v1.4.0}"
+MN_DEFAULT_INSTALL_VERSION="${MN_DEFAULT_INSTALL_VERSION:-v2.0.2}"
 # Support snapshots can advance independently when repairing component packages.
-MN_DEFAULT_INSTALL_SUPPORT_VERSION="${MN_DEFAULT_INSTALL_SUPPORT_VERSION:-v1.4.31}"
+MN_DEFAULT_INSTALL_SUPPORT_VERSION="${MN_DEFAULT_INSTALL_SUPPORT_VERSION:-v2.0.2}"
 MN_INSTALL_VERSION="${MN_INSTALL_VERSION:-}"
-MN_INSTALL_SCRIPT_NAME="$(basename "${MN_INSTALL_STREAM_NAME:-$0}")"
-MN_INSTALL_ORIGINAL_ARGS=("$@")
+MN_INSTALL_SCRIPT_NAME="$(basename "$0")"
+if [ -z "${BASH_SOURCE[0]:-}" ] || [ -n "${MN_INSTALL_STREAM_NAME:-}" ]; then MN_INSTALL_SCRIPT_NAME=install.sh; fi
 MN_INSTALL_ARGS=()
 
-# Presentation is shared by every mode and stays self-contained for curl | bash.
+# Keep the release entrypoint self-contained for curl | bash.
 # Only stage boundaries and actionable messages appear in the default output.
 BOLD="" DIM="" RED="" GREEN="" YELLOW="" CYAN="" RESET=""
 if [ -t 3 ] && [ -z "${NO_COLOR+x}" ] && [ "${TERM:-dumb}" != "dumb" ]; then
@@ -179,6 +119,7 @@ fi
 MN_INSTALL_STAGE=0
 MN_INSTALL_STAGES=3
 MN_INSTALL_STARTED=$SECONDS
+MN_INSTALL_CLIENT_COMPONENTS=""
 
 function mn_ui_animated() {
   [ -t 3 ] && [ -z "${NO_COLOR+x}" ] && [ "${TERM:-dumb}" != "dumb" ] && [ "$MN_INSTALL_VERBOSE" != "Y" ]
@@ -189,7 +130,20 @@ function mn_ui_clear_line() {
 }
 
 function print_header() {
-  printf '\n%sMirrorNeuron installer%s\n' "$BOLD" "$RESET" >&3
+  local version="${MN_INSTALL_VERSION:-$MN_DEFAULT_INSTALL_VERSION}"
+  if [ -t 3 ] && [ "${TERM:-dumb}" != "dumb" ]; then
+    printf '\n%s%s' "$CYAN" "$BOLD" >&3
+    cat >&3 <<'MN_BANNER'
+   __  __  _
+  |  \/  |(_) _ __  _ __   ___   _ __  _ __    ___  _   _  _ __   ___   _ __
+  | |\/| || || '__|| '__| / _ \ | '__|| '_ \  / _ \| | | || '__| / _ \ | '_ \
+  | |  | || || |   | |   | (_) || |   | | | ||  __/| |_| || |   | (_) || | | |
+  |_|  |_||_||_|   |_|    \___/ |_|   |_| |_| \___| \__,_||_|    \___/ |_| |_|
+MN_BANNER
+    printf '%s  %sInstaller %s%s\n\n' "$RESET" "$DIM" "$version" "$RESET" >&3
+  else
+    printf '\n  OtterDesk Installer\n  %s\n' "$version" >&3
+  fi
 }
 
 function print_detail() {
@@ -220,6 +174,46 @@ function print_warning() {
 function mn_print_stage() {
   MN_INSTALL_STAGE=$((MN_INSTALL_STAGE + 1))
   printf '%s==>%s [%s/%s] %s\n' "${CYAN}${BOLD}" "$RESET" "$MN_INSTALL_STAGE" "$MN_INSTALL_STAGES" "$1" >&3
+}
+
+function mn_print_stage_result() {
+  printf '  %s✓%s %-22s %s\n' "${GREEN}${BOLD}" "$RESET" "$1" "$2" >&3
+}
+
+function mn_report_system() {
+  local os arch platform ram="" gpu="" vendor device
+  mn_print_stage "Checking the system"
+  os="$(uname -s)"
+  arch="$(uname -m)"
+  platform="$os · $arch"
+  case "$os" in
+  Darwin)
+    platform="macOS · $arch"
+    if [ "$arch" = arm64 ] || [ "$arch" = aarch64 ]; then
+      platform="macOS · Apple Silicon"
+      gpu="Metal GPU (host)"
+    fi
+    ram="$(sysctl -n hw.memsize 2>/dev/null | LC_ALL=C awk '/^[0-9]+$/ {printf "%.1f GiB RAM", $1 / 1073741824}' 2>/dev/null || true)"
+    ;;
+  Linux)
+    ram="$(LC_ALL=C awk '$1 == "MemTotal:" {printf "%.1f GiB RAM", $2 / 1048576; exit}' /proc/meminfo 2>/dev/null || true)"
+    if [ -d /proc/driver/nvidia/gpus ]; then gpu="NVIDIA GPU"; fi
+    for device in /sys/class/drm/card[0-9]*/device/vendor; do
+      if [ -n "$gpu" ]; then break; fi
+      if [ ! -r "$device" ] || ! IFS= read -r vendor <"$device"; then
+        continue
+      fi
+      case "$vendor" in
+      0x10de) gpu="NVIDIA GPU" ;;
+      0x1002) gpu="AMD GPU" ;;
+      0x8086) gpu="Intel GPU" ;;
+      *) gpu="GPU present" ;;
+      esac
+    done
+    ;;
+  esac
+  mn_print_stage_result "System detected" "$platform"
+  mn_print_stage_result "Hardware detection" "${gpu:-GPU not detected}${ram:+ · $ram}"
 }
 
 # Capture chatty external tools without hiding failure details or changing their
@@ -308,34 +302,32 @@ function ask() {
 
 function print_unified_usage() {
   cat >&3 <<EOF
-MirrorNeuron installer
+OtterDesk Installer
 
-Usage: ./$MN_INSTALL_SCRIPT_NAME [--mode github|local|binary] [options]
+Usage: ./$MN_INSTALL_SCRIPT_NAME [options]
 
-Install a local runtime with Docker setup, or a client for a remote node.
-Runs without prompts by default. Use --interactive to choose components.
+Install the client and a local Podman runtime from released packages, or select either part.
+Component choices use defaults. sudo can prompt in a terminal to install Podman.
 
 Common options:
-  --no-runtime       Wasm CLI, API and support for a remote runtime. Home: ~/.mn.
+  --no-runtime       Client mode: CLI, API and client support. Home: ~/.mn.
   --runtime-only     Runtime mode: execution services only. Home: ~/.mn-runtime.
-                     Binary only. Override either home with MN_HOME.
-  --mode MODE        binary (default), github, or local source.
+                     Override either home with MN_HOME.
   --interactive      Choose components and startup interactively.
-  --yes, -y          Use defaults and flags without prompts (the default).
+  --yes, -y          Use component defaults and require non-interactive sudo.
   --no-start         Prepare selected services without starting them.
   --no-web-ui        Skip the Web UI.
-  --version TAG      Select a release (binary or GitHub mode).
+  --version TAG      Client mode: select artifacts. Full mode: installer label.
   --reset            Permanently clear existing data; always requires typing YES.
-  --start-docker     Start an existing Docker installation and exit.
+  --start-podman     Start an existing Podman installation and exit.
   --detect-only      Print installation status as JSON without making changes.
   -v, --verbose      Show component details and diagnostics.
-  -h, --help         Show this help; add --mode MODE for mode-specific options.
-  --help-all         Show the full option reference for the selected mode.
+  -h, --help         Show this help.
+  --help-all         Show the full option reference for this installer.
 
 Examples:
   ./$MN_INSTALL_SCRIPT_NAME --no-runtime
   ./$MN_INSTALL_SCRIPT_NAME --interactive
-  ./$MN_INSTALL_SCRIPT_NAME --mode local
 
 Runtime home: ~/.mn. Set MN_HOME to choose another directory.
 EOF
@@ -343,330 +335,310 @@ EOF
 
 function print_extended_usage() {
   cat >&3 <<EOF
-MirrorNeuron installer: full option reference
+OtterDesk Installer: full option reference
 
-Common controls (available before mode-specific setup):
-  --mode MODE          binary (released packages, default), github, or local.
-  --no-runtime         Install the Wasm CLI, API and support for a remote runtime.
+Installation controls:
+  --no-runtime         Client mode: install CLI/API for remote execution only.
   --runtime-only       Runtime mode: execution services without CLI/API or Web UI.
-                       Runtime-only home: ~/.mn-runtime. Ignored in source modes.
-  --start-docker       Start existing Docker only; install nothing.
+                       Default home: ~/.mn-runtime.
+  --start-podman       Start existing Podman only; install nothing.
   --detect-only        Print installation status as JSON; make no changes.
   --reset              Permanently clear existing data; always requires typing YES.
-  --help-all           Show this reference for the selected mode; make no changes.
+  --help-all           Show the full release installer reference.
   MN_HOME=/path        Override the installation home (runtime default: ~/.mn).
 
-Mode-specific options follow. --yes is the default; --interactive enables prompts.
+Component options follow. Use --interactive to choose components.
 
 EOF
 }
 
 # =============================================================================
-# DOCKER INSTALLATION AND STARTUP
+# PODMAN INSTALLATION AND STARTUP
 # =============================================================================
 
-function mn_start_docker() {
-  local host_os endpoint context attempts
-  local startup_mode="${1:-only}" desktop_app="${2:-Docker}"
-  attempts="${MN_DOCKER_START_ATTEMPTS:-60}"
-  if ! [[ "$attempts" =~ ^[1-9][0-9]*$ ]]; then
-    printf 'error: MN_DOCKER_START_ATTEMPTS must be a positive integer.\n' >&3
-    return 1
-  fi
-  if ! command -v docker >/dev/null 2>&1; then
-    printf 'error: Docker CLI is not installed or is not on PATH.\nNext: install Docker for your OS and rerun install.sh --start-docker.\n' >&3
-    return 1
-  fi
-  if docker info >/dev/null 2>&1; then
-    if [ "$startup_mode" = only ]; then
-      print_success "Docker is already running."
-    fi
-    return 0
-  fi
-
-  context="$(docker context show 2>/dev/null || true)"
-  if [ -n "${DOCKER_CONTEXT:-}" ]; then
-    endpoint="$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null || true)"
-  else
-    endpoint="${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null || true)}"
-  fi
-  case "$endpoint" in
-  ssh://* | tcp://* | http://* | https://*)
-    printf 'error: The selected Docker endpoint is remote or uses TCP.\nNext: start that daemon on its host or select a local Docker context, then retry.\n' >&3
-    return 1
-    ;;
-  esac
-
-  host_os="$(uname -s)"
-  printf '==> Starting Docker\n' >&3
-  case "$host_os" in
-  Darwin)
-    if ! open -a "$desktop_app"; then
-      printf 'error: Could not launch Docker Desktop.\nNext: open the installed Docker Desktop application, then retry.\n' >&3
-      return 1
-    fi
-    ;;
-  Linux)
-    case "$context:$endpoint" in
-    desktop-linux:* | *:*/.docker/desktop/docker.sock)
-      mn_start_docker_service user docker-desktop || return 1
-      ;;
-    rootless:* | *:*/run/user/*/docker.sock)
-      mn_start_docker_service user docker || return 1
-      ;;
-    *) mn_start_docker_service system docker "$startup_mode" || return 1 ;;
-    esac
-    ;;
-  MINGW* | MSYS* | CYGWIN*)
-    if ! docker desktop start; then
-      printf 'error: Could not start Docker Desktop.\nNext: open Docker Desktop manually, then retry.\n' >&3
-      return 1
-    fi
-    ;;
-  *)
-    printf 'error: Automatic Docker startup is unsupported on this OS.\nNext: start Docker manually, then retry.\n' >&3
-    return 1
-    ;;
-  esac
-
-  printf '==> Waiting for Docker to become ready\n' >&3
-  while [ "$attempts" -gt 0 ]; do
-    if docker info >/dev/null 2>&1; then
-      printf '✓ Docker is running.\n' >&3
-      return 0
-    fi
-    attempts=$((attempts - 1))
-    [ "$attempts" -eq 0 ] || sleep 2
-  done
-  print_error "Docker did not become accessible before the startup timeout."
-  if [ "$startup_mode" = install ] && [ "$host_os" = Darwin ]; then
-    printf 'Next: complete any Docker Desktop first-launch prompts and verify docker info, then retry.\n' >&3
-  else
-    printf 'Next: check Docker startup, socket permissions, and the selected context with docker info, then retry.\n' >&3
-  fi
-  return 1
-}
-
-function mn_start_docker_service() {
-  local scope="$1" service_name="$2" startup_mode="${3:-only}"
-  local -a command_args=() privilege=()
-  if [ "$scope" = user ]; then
-    command_args=(systemctl --user start "$service_name")
-  elif command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
-    command_args=(systemctl start "$service_name")
-  elif command -v service >/dev/null 2>&1; then
-    command_args=(service "$service_name" start)
-  else
-    printf 'error: No supported Docker service manager is available.\nNext: start Docker using your OS service manager, then retry.\n' >&3
-    return 1
-  fi
-  if [ "$scope" = system ] && [ "$(id -u)" -ne 0 ]; then
-    if ! command -v sudo >/dev/null 2>&1; then
-      printf 'error: Starting the Docker system service requires sudo.\nNext: ask an administrator to start the Docker service, then retry.\n' >&3
-      return 1
-    fi
-    privilege=(sudo -n)
-    if [ "$startup_mode" = install ] && [ "${NON_INTERACTIVE:-Y}" = "N" ]; then
-      privilege=(sudo)
-    fi
-  fi
-  if ! ${privilege[@]+"${privilege[@]}"} "${command_args[@]}" </dev/null; then
-    printf 'error: Could not start the Docker service.\nNext: run the following command with the required permissions, then retry:\n  ' >&3
-    [ "$scope" != system ] || printf 'sudo ' >&3
-    printf '%s ' "${command_args[@]}" >&3
-    printf '\n' >&3
-    return 1
-  fi
-}
-
-function mn_docker_admin() {
+function mn_podman_admin() {
   if [ "$(id -u)" -eq 0 ]; then
     "$@"
-  elif [ "${NON_INTERACTIVE:-Y}" = "N" ]; then
+  elif [ "${MN_PODMAN_SUDO_NON_INTERACTIVE:-Y}" = N ]; then
     sudo "$@"
   else
     sudo -n "$@"
   fi
 }
 
-function mn_require_docker_admin() {
-  if [ "$(id -u)" -eq 0 ]; then return 0; fi
-  if command -v sudo >/dev/null 2>&1; then
-    if [ "${NON_INTERACTIVE:-Y}" = "N" ] && sudo -v; then return 0; fi
-    if sudo -n -v 2>/dev/null; then return 0; fi
-  fi
-  print_error "Installing Docker requires administrator access."
-  printf 'Next: authorize sudo in this terminal with sudo -v, then rerun the installer.\n' >&3
+function mn_install_podman_cli() {
+  print_step "Installing the Podman CLI"
+  case "$(uname -s)" in
+  Darwin)
+    if command -v brew >/dev/null 2>&1; then
+      # Newer Homebrew asks by default; older versions use HOMEBREW_ASK to opt in.
+      HOMEBREW_NO_ASK=1 HOMEBREW_ASK="" brew install --formula podman
+      return
+    fi
+    (
+      local pkg_dir package
+      pkg_dir="$(mktemp -d)" || exit 1
+      trap 'rm -rf "$pkg_dir"' EXIT
+      package="$pkg_dir/podman.pkg"
+      curl -fsSL --retry 3 https://github.com/containers/podman/releases/download/v5.6.2/podman-installer-macos-universal.pkg -o "$package" || exit 1
+      printf '%s  %s\n' 0640ac3ac9351f76360ada0bf8bce905c13f68f1d212fb593a686e133064b7ce "$package" | shasum -a 256 -c - || exit 1
+      mn_podman_admin /usr/sbin/installer -pkg "$package" -target /
+    ) || return 1
+    export PATH="/opt/podman/bin:$PATH"
+    return 0
+    ;;
+  Linux)
+    if command -v apt-get >/dev/null 2>&1; then
+      local recommends=--no-install-recommends
+      if [ "$(id -u)" -ne 0 ]; then
+        # Debian and Ubuntu package rootless UID mapping and networking as Recommends.
+        recommends=--install-recommends
+      fi
+      mn_podman_admin apt-get update && mn_podman_admin apt-get install -y "$recommends" podman
+      return
+    elif command -v dnf >/dev/null 2>&1; then
+      mn_podman_admin dnf install -y --setopt=install_weak_deps=False podman
+      return
+    elif command -v pacman >/dev/null 2>&1; then
+      mn_podman_admin pacman -S --needed --noconfirm podman
+      return
+    fi
+    ;;
+  esac
+  print_error "Install the Podman CLI for this platform and rerun the installer."
   return 1
 }
 
-function mn_find_docker_desktop() {
-  local app
-  for app in /Applications/Docker.app "$HOME/Applications/Docker.app"; do
-    if [ -x "$app/Contents/Resources/bin/docker" ]; then
-      printf '%s\n' "$app"
-      return 0
-    fi
+# Podman's remote client and machine startup can wait forever when a VM fails
+# to boot. Use a Bash 3.2 watchdog; macOS does not ship GNU timeout, and Python
+# may not have been installed yet. Keep this helper in sync with uninstall.sh.
+function mn_podman_with_timeout() (
+  local limit="$1" command_pid="" timer_pid="" status=0
+  shift
+  mn_podman_deadline="$(mktemp -d "${TMPDIR:-/tmp}/mn-podman-timeout.XXXXXXXX")" || return 1
+  trap '[ -z "$command_pid" ] || kill -TERM "$command_pid" 2>/dev/null || true
+        [ -z "$timer_pid" ] || { kill -TERM "$timer_pid" 2>/dev/null || true; wait "$timer_pid" 2>/dev/null || true; }
+        rm -rf -- "$mn_podman_deadline"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  podman "$@" </dev/null &
+  command_pid=$!
+  (
+    # Background sleep lets the shell handle cancellation immediately. Close
+    # the UI descriptor too, so no timer holds a caller's captured output open.
+    sleeper=""
+    trap '[ -z "$sleeper" ] || kill "$sleeper" 2>/dev/null || true' EXIT
+    trap 'exit 0' INT TERM
+    sleep "$limit" &
+    sleeper=$!
+    wait "$sleeper" || exit 0
+    : >"$mn_podman_deadline/expired"
+    kill -TERM "$command_pid" 2>/dev/null || exit 0
+    sleep 1 &
+    sleeper=$!
+    wait "$sleeper" || exit 0
+    kill -KILL "$command_pid" 2>/dev/null || true
+  ) </dev/null >/dev/null 2>&1 3>&- &
+  timer_pid=$!
+  wait "$command_pid" || status=$?
+  command_pid=""
+  kill -TERM "$timer_pid" 2>/dev/null || true
+  wait "$timer_pid" 2>/dev/null || true
+  timer_pid=""
+  if [ -f "$mn_podman_deadline/expired" ]; then
+    printf 'Podman command timed out after %ss: podman %s\n' "$limit" "$*" >&2
+    return 124
+  fi
+  return "$status"
+)
+
+function mn_podman_query() { mn_podman_with_timeout 5 "$@"; }
+
+# Bind mounts are resolved by the engine. On a Mac this is the socket inside
+# the Podman machine, even though the client connects via a forwarded socket.
+function mn_resolve_podman_socket() {
+  local socket_path="${PODMAN_HOST_SOCKET:-}"
+  if [ -z "$socket_path" ]; then
+    socket_path="$(mn_podman_query info --format '{{.Host.RemoteSocket.Path}}')" || return 1
+  fi
+  socket_path="${socket_path#unix://}"
+  if [[ "$socket_path" != /* || "$socket_path" == *:* ||
+    "$socket_path" == *$'\n'* || "$socket_path" == *$'\r'* ]]; then
+    print_error "Expected an absolute Podman API socket path. Check PODMAN_HOST_SOCKET or podman info."
+    return 1
+  fi
+  printf '%s\n' "$socket_path"
+}
+
+# Keep these machine helpers in sync with uninstall.sh, which ships separately.
+function mn_podman_connection_machine() {
+  local connections
+  connections="$(mn_podman_query system connection list --format '{{.Default}} {{.IsMachine}} {{.Name}} {{.URI}}')" || return 1
+  awk -v selected="${CONTAINER_CONNECTION:-}" '
+    (selected == "" ? $1 == "true" : $3 == selected) {
+      if ($2 != "true") exit 1
+      if ($4 ~ /^ssh:\/\/root@/) sub(/-root$/, "", $3)
+      print $3
+      found = 1
+      exit
+    }
+    END { if (selected != "" && !found) exit 1 }
+  ' <<<"$connections"
+}
+
+function mn_boot_podman_machine() {
+  local machine="$1" output status
+  printf '==> Starting Podman machine %s (up to 120s)\n' "$machine" >&3
+  # Detach stdin so Podman cannot prompt to change the default connection.
+  if output="$(mn_podman_with_timeout 120 machine start "$machine" 2>&1)"; then
+    if [ "${MN_INSTALL_VERBOSE:-N}" = Y ]; then printf '%s\n' "$output" >&3; fi
+    return 0
+  else
+    status=$?
+  fi
+
+  # Another process may have started the machine after the first inspect.
+  # A timed-out start can report running even if Linux entered emergency mode.
+  if [ "$status" -ne 124 ]; then
+    case "$(mn_podman_query machine inspect --format '{{.State}}' "$machine" 2>/dev/null)" in
+    running | starting) return 0 ;;
+    esac
+  fi
+  printf '%s\n' "$output" >&2
+  print_error "Could not start Podman machine $machine. Check the Podman output and retry."
+  printf 'Next: inspect the Podman VM console log for boot errors. Repair the VM before retrying; do not remove it if its images or volumes must be preserved.\n' >&3
+  return 1
+}
+
+function mn_wait_for_podman_api() {
+  local attempt status
+  # The VM can be running before its API is reachable.
+  for attempt in {1..11}; do
+    if mn_podman_query info >/dev/null 2>&1; then return 0; else status=$?; fi
+    [ "$status" -ne 124 ] || return 1
+    if [ "$attempt" -lt 11 ]; then sleep 1; fi
   done
   return 1
 }
 
-function mn_install_docker_desktop() (
-  local architecture work_dir mount_dir app stage_dir="" mounted="N" use_admin="Y"
-  case "$(uname -m)" in
-  arm64) architecture=arm64 ;;
-  x86_64)
-    architecture=amd64
-    if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then
-      architecture=arm64
-    fi
-    ;;
+function mn_start_podman_machine() {
+  local machine="$1" state info_error=""
+  if ! state="$(mn_podman_query machine inspect --format '{{.State}}' "$machine")"; then
+    print_error "Could not inspect Podman machine $machine. Check podman machine list."
+    return 1
+  fi
+  case "$state" in
+  stopped) mn_boot_podman_machine "$machine" || return 1 ;;
+  running | starting) ;;
   *)
-    print_error "Automatic Docker Desktop installation requires an Apple silicon or Intel Mac."
+    print_error "Podman machine $machine is in state '$state'. Check podman machine list."
     return 1
     ;;
   esac
 
-  if [ -w /Applications ] && [ "$(id -u)" -ne 0 ] && ! sudo -n -v 2>/dev/null; then
-    use_admin="N"
-  else
-    mn_require_docker_admin || return 1
-  fi
-  work_dir="$(mktemp -d "${TMPDIR:-/tmp}/mn-docker-desktop.XXXXXX")" || return 1
-  mount_dir="$work_dir/mount"
-  trap '
-    if [ -n "$stage_dir" ]; then rm -rf "$stage_dir"; fi
-    if [ "$mounted" = "Y" ] && ! hdiutil detach "$mount_dir" >/dev/null 2>&1 &&
-      ! hdiutil detach "$mount_dir" -force >/dev/null; then
-      print_warning "Could not detach the Docker disk image at $mount_dir."
-    else
-      rm -rf "$work_dir"
-    fi
-  ' EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-
-  printf '==> Installing Docker Desktop\n' >&3
-  curl -fsSL --retry 3 --connect-timeout 15 \
-    "https://desktop.docker.com/mac/main/$architecture/Docker.dmg" -o "$work_dir/Docker.dmg" || return 1
-  mkdir "$mount_dir" || return 1
-  hdiutil attach "$work_dir/Docker.dmg" -readonly -nobrowse -mountpoint "$mount_dir" >/dev/null || return 1
-  mounted="Y"
-  app="$mount_dir/Docker.app"
-  if [ "$use_admin" = "Y" ]; then
-    print_step "Running the Docker Desktop installer with --accept-license"
-    mn_run_logged "Docker Desktop installation" mn_docker_admin \
-      "$app/Contents/MacOS/install" --accept-license --user="${SUDO_USER:-$(id -un)}" </dev/null
-  else
-    # Copy the bundle as in the drag-to-Applications installer. Docker Desktop
-    # presents its agreement on first launch when the account has yet to accept.
-    stage_dir="$(mktemp -d /Applications/.mn-docker.XXXXXX)" || return 1
-    ditto "$app" "$stage_dir/Docker.app" || return 1
-    mv "$stage_dir/Docker.app" /Applications/
-  fi
-)
-
-function mn_install_docker_engine() (
-  local work_dir
-  mn_require_docker_admin || return 1
-  work_dir="$(mktemp -d "${TMPDIR:-/tmp}/mn-docker-engine.XXXXXX")" || return 1
-  trap 'rm -rf "$work_dir"' EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-
-  printf '==> Installing Docker Engine\n' >&3
-  curl -fsSL --retry 3 --connect-timeout 15 https://get.docker.com -o "$work_dir/install.sh" || return 1
-  mn_run_logged "Docker Engine installation" mn_docker_admin sh "$work_dir/install.sh" </dev/null
-)
-
-function mn_enter_docker_group() {
-  local user command_line arg
-  if [ "$(id -u)" -eq 0 ]; then return 0; fi
-  case " $(id -nG) " in *" docker "*) return 0 ;; esac
-  user="$(id -un)"
-  case " $(id -nG "$user") " in *" docker "*) ;; *) return 0 ;; esac
-
-  if ! command -v sg >/dev/null 2>&1; then
-    print_error "The current login session has not picked up the Docker group."
-    printf 'Next: log out and back in, then rerun the installer.\n' >&3
-    return 1
-  fi
-  command_line="exec $(mn_shell_quote "$BASH") -euo pipefail $(mn_shell_quote "${BASH_SOURCE[0]}")"
-  for arg in ${MN_INSTALL_ORIGINAL_ARGS[@]+"${MN_INSTALL_ORIGINAL_ARGS[@]}"}; do
-    command_line="$command_line $(mn_shell_quote "$arg")"
-  done
-  printf '==> Continuing in the Docker group. Start a new login session to use Docker from your shell.\n' >&3
-  # The new process acquires its own lifecycle lock before touching MN_HOME.
-  mn_reset_release_lock
-  exec sg docker -c "$command_line"
-}
-
-function mn_prepare_runtime_docker() {
-  local host_os desktop_app="" installed_engine="N" user
-  host_os="$(uname -s)"
-  if [ "$host_os" = Darwin ] && ! command -v docker >/dev/null 2>&1; then
-    desktop_app="$(mn_find_docker_desktop || true)"
-    if [ -n "$desktop_app" ]; then
-      export PATH="$PATH:$desktop_app/Contents/Resources/bin"
-    fi
-  fi
-
-  if ! command -v docker >/dev/null 2>&1; then
-    if ! command -v curl >/dev/null 2>&1; then
-      print_error "curl is required to download Docker."
-      printf 'Next: install curl and rerun the installer.\n' >&3
-      return 1
-    fi
-    case "$host_os" in
-    Darwin)
-      if ! mn_install_docker_desktop; then
-        print_error "Docker Desktop installation failed."
-        printf 'Next: resolve the error above, then retry. See https://docs.docker.com/desktop/setup/install/mac-install/\n' >&3
+  if mn_wait_for_podman_api; then return 0; fi
+  # Check the current connection and state again in case another process
+  # changed the target or the machine is still booting.
+  if [ "$(mn_podman_connection_machine)" = "$machine" ] &&
+    [ "$(mn_podman_query machine inspect --format '{{.State}}' "$machine")" = running ]; then
+    if info_error="$(LC_ALL=C mn_podman_query info 2>&1 >/dev/null)"; then return 0; fi
+    case "$info_error" in
+    *"connect: connection refused"* | *"target machine actively refused it"*)
+      print_warning "Restarting Podman machine $machine once after its API refused connections. This interrupts its containers."
+      if ! mn_podman_with_timeout 60 machine stop "$machine" >/dev/null; then
+        print_error "Could not stop Podman machine $machine. Check the Podman output and retry."
         return 1
       fi
-      desktop_app="$(mn_find_docker_desktop)" || {
-        print_error "Docker Desktop was not found after installation. Check /Applications/Docker.app and retry."
-        return 1
-      }
-      export PATH="$PATH:$HOME/.docker/bin:$desktop_app/Contents/Resources/bin"
-      ;;
-    Linux)
-      if ! mn_install_docker_engine; then
-        print_error "Docker Engine installation failed."
-        printf 'Next: resolve the error above, then retry. See https://docs.docker.com/engine/install/\n' >&3
-        return 1
-      fi
-      installed_engine="Y"
-      ;;
-    *)
-      print_error "Automatic Docker installation is supported on macOS and Linux."
-      printf 'Next: install Docker for your OS and rerun the installer.\n' >&3
-      return 1
+      mn_boot_podman_machine "$machine" || return 1
+      if mn_wait_for_podman_api; then return 0; fi
       ;;
     esac
-    hash -r
   fi
 
-  if [ "$host_os" = Linux ] && ! docker info >/dev/null 2>&1; then
-    if [ "$installed_engine" = "Y" ] && [ "$(id -u)" -ne 0 ]; then
-      user="$(id -un)"
-      if ! mn_docker_admin usermod -aG docker "$user"; then
-        print_error "Could not add the current user to the Docker group."
-        printf 'Next: configure Docker socket access for your account, then rerun the installer.\n' >&3
+  print_error "Podman machine $machine is still unreachable."
+  [ -z "$info_error" ] || printf '%s\n' "$info_error" >&2
+  printf 'Next: check podman info and podman machine inspect %q, then retry.\n' "$machine" >&3
+  return 1
+}
+
+function mn_start_podman() {
+  local mode="${1:-only}" host_os socket_path machine machines
+  if ! command -v podman >/dev/null 2>&1; then
+    print_error "Podman CLI is missing. Install Podman or run the runtime installer."
+    return 1
+  fi
+  host_os="$(uname -s)"
+  case "$host_os" in
+  Darwin | MINGW* | MSYS* | CYGWIN*)
+    if ! mn_podman_query info >/dev/null 2>&1; then
+      if [ -n "${CONTAINER_HOST:-}" ] || ! machine="$(mn_podman_connection_machine)"; then
+        print_error "The selected Podman connection is unreachable. Check it with podman info."
         return 1
       fi
+      if [ -z "$machine" ]; then
+        machines="$(mn_podman_query machine list --quiet)" || return 1
+        if [ -n "$machines" ]; then
+          print_error "No default Podman connection is selected. Check podman system connection list."
+          return 1
+        fi
+        if [ "$mode" != install ]; then
+          print_error "No Podman machine is configured. Run podman machine init first."
+          return 1
+        fi
+        podman machine init --memory 8192 </dev/null || return 1
+        machine=podman-machine-default
+      fi
+      mn_start_podman_machine "$machine" || return 1
     fi
-    mn_enter_docker_group || return 1
-  fi
-  mn_start_docker install "${desktop_app:-Docker}" || return 1
+    ;;
+  Linux)
+    mn_podman_query info >/dev/null || return 1
+    socket_path="$(mn_resolve_podman_socket)" || return 1
+    if [ -z "${CONTAINER_HOST:-}${CONTAINER_CONNECTION:-}" ] && [ ! -S "$socket_path" ]; then
+      if [ "$(id -u)" -eq 0 ]; then
+        systemctl start podman.socket || return 1
+      else
+        systemctl --user start podman.socket || return 1
+      fi
+    fi
+    mn_podman_query info >/dev/null || return 1
+    ;;
+  *)
+    print_error "Unsupported Podman host OS: $host_os"
+    return 1
+    ;;
+  esac
+  [ "$mode" != only ] || print_success "Podman is ready."
+}
 
-  DOCKER_HOST_SOCKET="${DOCKER_HOST_SOCKET:-$(mn_resolve_docker_host_socket)}"
-  if [ -z "${OPENSHELL_GATEWAY_DOCKER_GROUP:-}" ] && [ "$host_os" = "Darwin" ]; then
-    OPENSHELL_GATEWAY_DOCKER_GROUP="0"
-  elif [ -z "${OPENSHELL_GATEWAY_DOCKER_GROUP:-}" ] && [ -S "$DOCKER_HOST_SOCKET" ]; then
-    OPENSHELL_GATEWAY_DOCKER_GROUP="$(stat -c '%g' "$DOCKER_HOST_SOCKET" 2>/dev/null || stat -f '%g' "$DOCKER_HOST_SOCKET" 2>/dev/null || true)"
+function mn_ensure_podman_for_install() {
+  if ! command -v podman >/dev/null 2>&1; then
+    mn_install_podman_cli || return 1
   fi
+  mn_start_podman install || return 1
+  PODMAN_HOST_SOCKET="$(mn_resolve_podman_socket)" || return 1
+  export PODMAN_HOST_SOCKET
+}
+
+function mn_prepare_runtime_podman() {
+  mn_ensure_podman_for_install || return 1
+  local rootless container_uid container_gid
+  rootless="$(mn_podman_query info --format '{{.Host.Security.Rootless}}')" || return 1
+  if [ "$rootless" = true ]; then
+    # UID/GID 0 inside the default rootless namespace map to the invoking user.
+    container_uid=0
+    container_gid=0
+  else
+    container_uid="$(id -u)"
+    container_gid="$(id -g)"
+    if [ -z "${OPENSHELL_GATEWAY_DOCKER_GROUP:-}" ] && [ -S "$PODMAN_HOST_SOCKET" ]; then
+      OPENSHELL_GATEWAY_DOCKER_GROUP="$(stat -c '%g' "$PODMAN_HOST_SOCKET" 2>/dev/null || stat -f '%g' "$PODMAN_HOST_SOCKET" 2>/dev/null || true)"
+    fi
+  fi
+  OPENSHELL_GATEWAY_USER="${OPENSHELL_GATEWAY_USER:-$container_uid:$container_gid}"
   OPENSHELL_GATEWAY_DOCKER_GROUP="${OPENSHELL_GATEWAY_DOCKER_GROUP:-0}"
+  MN_SYNCTHING_UID="${MN_SYNCTHING_UID:-$container_uid}"
+  MN_SYNCTHING_GID="${MN_SYNCTHING_GID:-$container_gid}"
 }
 
 # =============================================================================
@@ -690,16 +662,16 @@ function mn_detect_version_from_metadata() {
   printf '%s' "$version"
 }
 
-function mn_detect_version_from_docker() {
+function mn_detect_version_from_podman() {
   local image=""
   local version=""
 
-  image="$(docker container inspect --format '{{.Config.Image}}' mirror-neuron-core 2>/dev/null || true)"
+  image="$(podman container inspect --format '{{.Config.Image}}' mirror-neuron-core 2>/dev/null || true)"
   if [ -n "$image" ]; then
-    version="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$image" 2>/dev/null || true)"
+    version="$(podman image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$image" 2>/dev/null || true)"
   fi
   if [ -z "$version" ]; then
-    version="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' mirror-neuron-core:latest 2>/dev/null || true)"
+    version="$(podman image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' mirror-neuron-core:latest 2>/dev/null || true)"
   fi
   mn_detect_version_is_valid "$version" || return 1
   printf '%s' "$version"
@@ -736,6 +708,14 @@ function mn_detect_runtime_is_ready() {
   return 1
 }
 
+function mn_has_runtime_files() {
+  local home="$1"
+  [ -f "$home/install_metadata.json" ] || [ -f "$home/docker-compose.yml" ] ||
+    [ -f "$home/docker-compose.env" ] || [ -x "$home/bin/mn-runtime" ] ||
+    [ -x "$home/venv/bin/mn-runtime" ] || [ -x "$home/venv/bin/mn" ] ||
+    { [ -x "$home/bin/mn" ] && [ ! -L "$home/client-current" ]; }
+}
+
 function mn_detect_runtime() {
   local install_dir="${MN_HOME:-${HOME}/.mn}"
   local metadata_file="${install_dir}/install_metadata.json"
@@ -748,7 +728,7 @@ function mn_detect_runtime() {
       client_version="$(sed -n 's/.*"cli_version": "\([v0-9.a-z-]*\)".*/"\1"/p' "$metadata_file" | head -n 1)"
       client_version="${client_version:-null}"
     fi
-    printf '{"installed":%s,"install_role":"client","running":false,"runtime_ready":false,"status":"client","version":%s,"docker_installed":null,"docker_running":null}\n' "$client_installed" "$client_version"
+    printf '{"installed":%s,"install_role":"client","running":false,"runtime_ready":false,"status":"client","version":%s,"podman_installed":null,"podman_running":null}\n' "$client_installed" "$client_version"
     return
   fi
   local installed="false"
@@ -756,27 +736,23 @@ function mn_detect_runtime() {
   local runtime_ready="false"
   local status="not_installed"
   local version=""
-  local docker_installed="false"
-  local docker_running="false"
-  local docker_ready="N"
+  local podman_installed="false"
+  local podman_running="false"
   local core_container_exists="N"
   local cli=""
   local MN_DETECT_IDENTITY_INVALID="N"
 
-  if command -v docker >/dev/null 2>&1; then
-    docker_installed="true"
-    if docker info >/dev/null 2>&1; then
-      docker_running="true"
-      docker_ready="Y"
-      if docker container inspect mirror-neuron-core >/dev/null 2>&1; then
+  if command -v podman >/dev/null 2>&1; then
+    podman_installed="true"
+    if podman info >/dev/null 2>&1; then
+      podman_running="true"
+      if podman container inspect mirror-neuron-core >/dev/null 2>&1; then
         core_container_exists="Y"
       fi
     fi
   fi
 
-  if [ -f "$metadata_file" ] || [ -f "${install_dir}/docker-compose.yml" ] ||
-    [ -x "${install_dir}/bin/mn" ] || [ -x "${install_dir}/venv/bin/mn" ] ||
-    [ "$core_container_exists" = "Y" ]; then
+  if mn_has_runtime_files "$install_dir" || [ "$core_container_exists" = "Y" ]; then
     installed="true"
   fi
 
@@ -791,10 +767,10 @@ function mn_detect_runtime() {
   fi
 
   if [ "$installed" = "true" ]; then
-    if [ "$docker_ready" != "Y" ]; then
+    if [ "$podman_running" != "true" ]; then
       running="null"
-      status="docker_not_running"
-    elif [ "$(docker container inspect --format '{{.State.Running}}' mirror-neuron-core 2>/dev/null || true)" = "true" ]; then
+      status="podman_not_running"
+    elif [ "$(podman container inspect --format '{{.State.Running}}' mirror-neuron-core 2>/dev/null || true)" = "true" ]; then
       running="true"
       status="running"
     else
@@ -802,23 +778,23 @@ function mn_detect_runtime() {
     fi
   fi
 
-  if [ "$MN_DETECT_IDENTITY_INVALID" = "Y" ] && [ "$docker_ready" = "Y" ]; then
+  if [ "$MN_DETECT_IDENTITY_INVALID" = "Y" ] && [ "$podman_running" = "true" ]; then
     status="identity_invalid"
   fi
   version="$(mn_detect_version_from_metadata "$metadata_file" || true)"
-  if [ -z "$version" ] && [ "$docker_ready" = "Y" ]; then
-    version="$(mn_detect_version_from_docker || true)"
+  if [ -z "$version" ] && [ "$podman_running" = "true" ]; then
+    version="$(mn_detect_version_from_podman || true)"
   fi
   if [ -z "$version" ]; then
     [ -z "$cli" ] || version="$(mn_detect_version_from_cli "$cli" || true)"
   fi
 
   if [ -n "$version" ]; then
-    printf '{"installed":%s,"install_role":"%s","running":%s,"runtime_ready":%s,"status":"%s","version":"%s","docker_installed":%s,"docker_running":%s}\n' \
-      "$installed" "$detected_role" "$running" "$runtime_ready" "$status" "$version" "$docker_installed" "$docker_running"
+    printf '{"installed":%s,"install_role":"%s","running":%s,"runtime_ready":%s,"status":"%s","version":"%s","podman_installed":%s,"podman_running":%s}\n' \
+      "$installed" "$detected_role" "$running" "$runtime_ready" "$status" "$version" "$podman_installed" "$podman_running"
   else
-    printf '{"installed":%s,"install_role":"%s","running":%s,"runtime_ready":%s,"status":"%s","version":null,"docker_installed":%s,"docker_running":%s}\n' \
-      "$installed" "$detected_role" "$running" "$runtime_ready" "$status" "$docker_installed" "$docker_running"
+    printf '{"installed":%s,"install_role":"%s","running":%s,"runtime_ready":%s,"status":"%s","version":null,"podman_installed":%s,"podman_running":%s}\n' \
+      "$installed" "$detected_role" "$running" "$runtime_ready" "$status" "$podman_installed" "$podman_running"
   fi
 }
 
@@ -874,325 +850,31 @@ function mn_install_support_asset_path() {
   fi
 }
 
-function mn_is_linux_nvidia_host() {
-  [ "$(uname -s)" = "Linux" ] || return 1
-  command -v nvidia-smi >/dev/null 2>&1 || return 1
-
-  local gpu_list
-  gpu_list="$(nvidia-smi -L 2>/dev/null || true)"
-  [ -n "$gpu_list" ]
-}
-
-function mn_is_ubuntu_linux_host() {
-  [ "$(uname -s)" = "Linux" ] || return 1
-  [ -r /etc/os-release ] || return 1
-
-  local distro_id distro_like
-  distro_id="$(
-    # The file exists only on the target Linux host.
-    # shellcheck disable=SC1091
-    . /etc/os-release
-    printf '%s' "${ID:-}"
-  )"
-  distro_like="$(
-    # The file exists only on the target Linux host.
-    # shellcheck disable=SC1091
-    . /etc/os-release
-    printf '%s' "${ID_LIKE:-}"
-  )"
-  case " ${distro_id} ${distro_like} " in
-  *" ubuntu "*) return 0 ;;
-  *) return 1 ;;
-  esac
-}
-
-function mn_is_docker_desktop_host() {
-  local host_os docker_os
-  host_os="$(uname -s)"
-  case "$host_os" in
-  Darwin | MINGW* | MSYS* | CYGWIN*) return 0 ;;
-  esac
-
-  docker_os="$(docker info --format '{{.OperatingSystem}}' 2>/dev/null | tr '[:upper:]' '[:lower:]' || true)"
-  case "$docker_os" in
-  *"docker desktop"* | *"windows"*) return 0 ;;
-  *) return 1 ;;
-  esac
-}
-
-function mn_print_docker_model_runner_install_hint() {
-  if mn_is_docker_desktop_host; then
-    printf 'Next: docker desktop enable model-runner\n' >&3
-  elif mn_is_ubuntu_linux_host; then
-    printf 'Next: run these commands, then rerun install.sh:\n' >&3
-    printf '  sudo apt-get update\n' >&3
-    printf '  sudo apt-get install docker-model-plugin -y\n' >&3
-  else
-    printf "Next: install the Docker Model Runner plugin for this platform, then run 'docker model start-runner'.\n" >&3
-  fi
-}
-
-function mn_install_ubuntu_docker_model_plugin() {
-  local package_name package_version
-  local -a privilege=()
-
-  package_name="${MN_DOCKER_MODEL_PLUGIN_PACKAGE:-$MN_DEFAULT_DOCKER_MODEL_PLUGIN_PACKAGE}"
-  package_version="${MN_DOCKER_MODEL_PLUGIN_VERSION:-$MN_DEFAULT_DOCKER_MODEL_PLUGIN_VERSION}"
-  if [ -n "$package_version" ]; then
-    package_name="${package_name}=${package_version}"
-  fi
-
-  if ! command -v apt-get >/dev/null 2>&1; then
-    print_error "'apt-get' is required to install docker-model-plugin on Ubuntu."
-    mn_print_docker_model_runner_install_hint
-    exit 1
-  fi
-
-  if [ "$(id -u)" -ne 0 ]; then
-    if ! command -v sudo >/dev/null 2>&1; then
-      print_error "'sudo' is required to install docker-model-plugin on Ubuntu."
-      mn_print_docker_model_runner_install_hint
-      exit 1
-    fi
-    if [ "${NON_INTERACTIVE:-Y}" = "Y" ]; then
-      if ! sudo -n true >/dev/null 2>&1; then
-        print_error "Installing docker-model-plugin requires sudo access."
-        mn_print_docker_model_runner_install_hint
-        exit 1
-      fi
-      privilege=(sudo -n)
-    else
-      privilege=(sudo)
-    fi
-  fi
-
-  print_step "Installing Docker Model Runner plugin for Ubuntu"
-  if ! ${privilege[@]+"${privilege[@]}"} apt-get update; then
-    print_error "Could not refresh Ubuntu package metadata."
-    mn_print_docker_model_runner_install_hint
-    exit 1
-  fi
-  if ! ${privilege[@]+"${privilege[@]}"} apt-get install "$package_name" -y; then
-    print_error "Could not install docker-model-plugin."
-    mn_print_docker_model_runner_install_hint
-    exit 1
-  fi
-}
-
-function mn_prepare_docker_model_runner_cli() {
-  if mn_is_docker_desktop_host; then
-    if docker model status >/dev/null 2>&1; then
-      return 0
-    fi
-    print_step "Enabling Docker Model Runner in Docker Desktop"
-    if ! docker desktop enable model-runner >/dev/null 2>&1; then
-      print_warning "Docker Desktop did not enable Model Runner automatically."
-    fi
-    return 0
-  fi
-
-  if mn_is_ubuntu_linux_host && ! docker model --help >/dev/null 2>&1; then
-    mn_install_ubuntu_docker_model_plugin
-  fi
-}
-
-function mn_docker_model_runner_endpoint_ready() {
-  command -v curl >/dev/null 2>&1 || return 1
-  curl --fail --silent --show-error --max-time 5 \
-    "http://127.0.0.1:12434/engines/v1/models" >/dev/null 2>&1 ||
-    curl --fail --silent --show-error --max-time 5 \
-      "http://127.0.0.1:12434/v1/models" >/dev/null 2>&1
-}
-
-function mn_wait_for_docker_model_runner() {
-  local attempts="${MN_DOCKER_MODEL_RUNNER_START_ATTEMPTS:-30}"
-  while [ "$attempts" -gt 0 ]; do
-    if mn_docker_model_runner_endpoint_ready; then
-      return 0
-    fi
-    sleep 1
-    attempts=$((attempts - 1))
-  done
-  return 1
-}
-
-function mn_nvidia_llamacpp_runner_image() {
-  printf '%s' "${MN_DOCKER_MODEL_RUNNER_NVIDIA_IMAGE:-$MN_DEFAULT_NVIDIA_MODEL_RUNNER_IMAGE}"
-}
-
-function mn_nvidia_llamacpp_runner_is_current() {
-  local image
-  image="$(docker container inspect -f '{{.Config.Image}}' docker-model-runner 2>/dev/null || true)"
-  [ "$image" = "$(mn_nvidia_llamacpp_runner_image)" ]
-}
-
-function mn_ensure_nvidia_llamacpp_runner() {
-  local runner_image build_dir llama_server_image llama_server_build runner_build_version
-  runner_image="$(mn_nvidia_llamacpp_runner_image)"
-  llama_server_image="${MN_NVIDIA_LLAMA_CPP_IMAGE:-$MN_DEFAULT_NVIDIA_LLAMA_CPP_IMAGE}"
-  llama_server_build="${MN_NVIDIA_LLAMA_CPP_BUILD:-$MN_DEFAULT_NVIDIA_LLAMA_CPP_BUILD}"
-  runner_build_version="${MN_NVIDIA_MODEL_RUNNER_BUILD_VERSION:-$MN_DEFAULT_NVIDIA_MODEL_RUNNER_BUILD_VERSION}"
-
-  if mn_nvidia_llamacpp_runner_is_current; then
-    if mn_docker_model_runner_endpoint_ready; then
-      return 0
-    fi
-    print_step "Starting the NVIDIA llama.cpp Docker Model Runner"
-    docker start docker-model-runner >/dev/null 2>&1 || true
-    if mn_wait_for_docker_model_runner; then
-      return 0
-    fi
-    print_warning "The installed NVIDIA llama.cpp Docker Model Runner did not start; rebuilding it."
-  fi
-
-  if ! command -v git >/dev/null 2>&1; then
-    print_error "git is required to build the NVIDIA llama.cpp Docker Model Runner."
-    exit 1
-  fi
-
-  build_dir="$(mktemp -d "${TMPDIR:-/tmp}/mn-dmr-llamacpp.XXXXXX")"
-  print_step "Updating Docker Model Runner to llama.cpp ${llama_server_build} for NVIDIA"
-  if ! mn_run_logged "Docker Model Runner source download" git clone --depth 1 https://github.com/docker/model-runner.git "$build_dir"; then
-    rm -rf "$build_dir"
-    print_error "Could not fetch the Docker Model Runner source needed for the NVIDIA llama.cpp update."
-    exit 1
-  fi
-  if ! mn_run_logged "CUDA image download" docker pull "$llama_server_image"; then
-    rm -rf "$build_dir"
-    print_error "Could not pull llama.cpp CUDA build ${llama_server_build}."
-    exit 1
-  fi
-  if ! (
-    cd "$build_dir"
-    mn_run_docker_build --target final-llamacpp \
-      --build-arg VERSION="$runner_build_version" \
-      --build-arg LLAMA_SERVER_VERSION="$llama_server_build" \
-      --build-arg LLAMA_SERVER_VARIANT=cuda \
-      --build-arg LLAMA_UPSTREAM_IMAGE="$llama_server_image" \
-      -t "$runner_image" .
-  ); then
-    rm -rf "$build_dir"
-    print_error "Could not build the NVIDIA llama.cpp Docker Model Runner."
-    exit 1
-  fi
-  rm -rf "$build_dir"
-
-  # This replaces only the controller container; its named model volume is
-  # retained, so existing model artifacts survive the runtime upgrade.
-  docker rm -f docker-model-runner >/dev/null 2>&1 || true
-  if ! docker run -d \
-    --name docker-model-runner \
-    --restart unless-stopped \
-    --runtime nvidia \
-    --gpus all \
-    --device /dev/dri:/dev/dri \
-    --network bridge \
-    -p 127.0.0.1:12434:12434 \
-    -p 172.17.0.1:12434:12434 \
-    -v docker-model-runner-models:/models:z \
-    -e MODEL_RUNNER_PORT=12434 \
-    -e MODEL_RUNNER_ENVIRONMENT=moby \
-    -e MODEL_RUNNER_SOCK=/var/run/model-runner/model-runner.sock \
-    -e LLAMA_SERVER_PATH=/app \
-    -e LD_LIBRARY_PATH=/app \
-    -e HOME=/home/modelrunner \
-    -e MODELS_PATH=/models \
-    -e NVIDIA_VISIBLE_DEVICES=all \
-    -e NVIDIA_DRIVER_CAPABILITIES=compute,utility \
-    --label com.docker.desktop.service=model-runner \
-    --label com.docker.model-runner.role=controller \
-    "$runner_image" >/dev/null; then
-    print_error "Could not start the NVIDIA llama.cpp Docker Model Runner."
-    exit 1
-  fi
-  if ! mn_wait_for_docker_model_runner; then
-    print_error "The NVIDIA llama.cpp Docker Model Runner did not become ready."
-    exit 1
-  fi
-  print_step "Docker Model Runner is using llama.cpp CUDA build ${llama_server_build}."
-}
-
-function mn_resolve_docker_host_socket() {
-  local context_host=""
-
-  case "${DOCKER_HOST:-}" in
-  unix://*)
-    printf '%s\n' "${DOCKER_HOST#unix://}"
-    return 0
-    ;;
-  esac
-
-  if command -v docker >/dev/null 2>&1; then
-    context_host="$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null | head -n 1 || true)"
-    case "$context_host" in
-    unix://*)
-      printf '%s\n' "${context_host#unix://}"
-      return 0
-      ;;
-    esac
-  fi
-
-  if [ "$(uname -s)" = "Darwin" ]; then
-    printf '%s/.docker/run/docker.sock\n' "$HOME"
-  else
-    printf '/var/run/docker.sock\n'
-  fi
-}
-
-# Public GAR pulls must not invoke the caller's credential helpers. Resolve
-# the daemon before isolating Docker's config so Docker Desktop keeps its socket.
-function mn_pull_public_gar_image() (
-  local image="$1"
-  local docker_config docker_host
-
-  case "$image" in
-  us-central1-docker.pkg.dev/mirrorneuron-public-packages/*) ;;
-  *)
-    mn_run_logged "Docker image download" docker pull "$image"
-    return $?
-    ;;
-  esac
-
-  if [ -n "${DOCKER_CONTEXT:-}" ]; then
-    docker_host="$(docker context inspect --format '{{.Endpoints.docker.Host}}')" || return 1
-  else
-    docker_host="${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null | head -n 1 || true)}"
-  fi
-  docker_host="${docker_host:-unix://${DOCKER_HOST_SOCKET:-$(mn_resolve_docker_host_socket)}}"
-  docker_config="$(mktemp -d "${TMPDIR:-/tmp}/mn-public-gar-docker-config.XXXXXX")" || return 1
-  trap 'rm -rf "$docker_config"' EXIT
-  unset DOCKER_CONTEXT DOCKER_AUTH_CONFIG
-  DOCKER_CONFIG="$docker_config" DOCKER_HOST="$docker_host" mn_run_logged "Docker image download" docker pull "$image"
+# The remote client loads credentials for every configured registry, even for
+# cached images. Give public and local-only operations their own auth file.
+function mn_anonymous_podman() (
+  local action="$1"
+  shift
+  mn_podman_authfile="$(mktemp "${TMPDIR:-/tmp}/mn-podman-auth.XXXXXXXX")" || return 1
+  trap 'rm -f "$mn_podman_authfile"' EXIT
+  printf '{"auths":{}}\n' >"$mn_podman_authfile" || return 1
+  podman "$action" --authfile "$mn_podman_authfile" "$@"
 )
 
-function mn_report_docker_daemon_failure() {
-  if docker info >/dev/null 2>&1; then
-    return 0
-  fi
-
-  print_error "Docker stopped responding during installation."
-  if [ "$(uname -s)" = "Darwin" ]; then
-    print_error "Restart Docker Desktop and rerun install.sh; the installer is safe to retry."
-    print_error "If Docker reports a containerd/bbolt assertion, collect diagnostics before resetting Docker data."
-  else
-    print_error "Restart the Docker daemon and rerun install.sh; the installer is safe to retry."
-  fi
-}
-
-function mn_run_docker_build() {
-  local status
-  if mn_run_logged "Docker image build" docker build "$@"; then
-    return 0
-  else
-    status=$?
-  fi
-  mn_report_docker_daemon_failure
-  return "$status"
+function mn_pull_public_gar_image() {
+  local image="$1"
+  case "$image" in
+  us-central1-docker.pkg.dev/mirrorneuron-public-packages/*)
+    mn_run_logged "Podman image download" mn_anonymous_podman pull "$image"
+    ;;
+  *) mn_run_logged "Podman image download" podman pull "$image" ;;
+  esac
 }
 
 function mn_prepare_installer_paths() {
   MN_EXISTING_INSTALL="N"
-  if [ -d "$INSTALL_DIR" ] || [ -f "$BIN_DIR/mn" ]; then
+  # A failed runtime setup can leave a ready client and download directories.
+  if mn_has_runtime_files "$INSTALL_DIR" || [ -e "$VENV_DIR" ] || [ -L "$VENV_DIR" ]; then
     MN_EXISTING_INSTALL="Y"
   fi
   # Keep downloads, logs and package caches away from macOS protected folders.
@@ -1380,40 +1062,41 @@ function mn_print_next_shell_command() {
 
 # Presentation only: report the resolved selections after interactive prompts.
 function mn_print_install_summary() {
-  local components="Core, Runtime" services="" mode="Full" source_label display_home="$INSTALL_DIR"
-  case "$MN_INSTALL_MODE" in
-  binary) source_label="released packages" ;;
-  github) source_label="GitHub source" ;;
-  local) source_label="local source" ;;
-  esac
+  local client="" components="Core, Runtime, SDK" services="" mode="Full" display_home="$INSTALL_DIR"
   # This is a display abbreviation; commands retain the fully quoted path.
   # shellcheck disable=SC2088
   case "$INSTALL_DIR" in
   "$HOME"/*) display_home="~/${INSTALL_DIR#"$HOME"/}" ;;
   esac
-  [ "${INSTALL_PYTHON_SDK:-Y}" = "Y" ] && components="${components}, SDK"
-  [ "${INSTALL_CLI:-Y}" = "Y" ] && components="${components}, CLI"
-  [ "${INSTALL_API:-Y}" = "Y" ] && components="${components}, API"
-  [ "${INSTALL_AGENTS:-N}" = "Y" ] && components="${components}, Agents"
+  [ "${INSTALL_CLI:-Y}" != "Y" ] || client="CLI"
+  [ "${INSTALL_API:-Y}" != "Y" ] || client="${client:+$client, }API"
+  [ "${INSTALL_WEB_UI:-N}" != "Y" ] || client="${client:+$client, }Web UI server"
+  MN_INSTALL_CLIENT_COMPONENTS="${client:+$client, client support}"
   [ "${INSTALL_SKILLS:-N}" = "Y" ] && components="${components}, Skills"
   [ "${INSTALL_WEB_UI:-N}" = "Y" ] && services="${services}, Web UI"
   [ "${INSTALL_REDIS:-N}" = "Y" ] && services="${services}, Redis"
   [ "${INSTALL_CONTEXT_ENGINE:-N}" = "Y" ] && services="${services}, Membrane"
-  [ "${INSTALL_OPENSHELL:-N}" = "Y" ] && services="${services}, OpenShell"
   case "${MN_SYNCTHING_ENABLED:-0}" in
   '' | 0 | [Ff][Aa][Ll][Ss][Ee] | [Nn][Oo] | [Nn] | [Oo][Ff][Ff] | [Dd][Ii][Ss][Aa][Bb][Ll][Ee][Dd]) ;;
   *) services="${services}, Syncthing" ;;
   esac
   MN_INSTALL_STAGE=0
-  MN_INSTALL_STAGES=3
+  MN_INSTALL_STAGES=1
+  if [ -n "$MN_INSTALL_CLIENT_COMPONENTS" ]; then
+    MN_INSTALL_STAGES=$((MN_INSTALL_STAGES + 1))
+  fi
   if [ "$MN_NO_RUNTIME" = "Y" ]; then
     mode="Client"
-    components="CLI, API"
+    components="$MN_INSTALL_CLIENT_COMPONENTS"
     services=""
-  elif [ "$MN_RUNTIME_ONLY" = "Y" ]; then
-    mode="Runtime"
+  else
+    MN_INSTALL_STAGES=$((MN_INSTALL_STAGES + 1))
+    if [ "$MN_RUNTIME_ONLY" = "Y" ]; then mode="Runtime"; fi
+    if [ -n "$MN_INSTALL_CLIENT_COMPONENTS" ]; then
+      components="$MN_INSTALL_CLIENT_COMPONENTS, $components"
+    fi
   fi
-  printf '  %sMode%s     %s (%s)\n' "$DIM" "$RESET" "$mode" "$source_label" >&3
+  printf '  %sMode%s     %s (%s)\n' "$DIM" "$RESET" "$mode" "$MN_INSTALL_SOURCE_LABEL" >&3
   printf '  %sHome%s     %s\n' "$DIM" "$RESET" "$display_home" >&3
   printf '  %sInstall%s  %s\n' "$DIM" "$RESET" "$components" >&3
   if [ -n "$services" ]; then
@@ -1422,7 +1105,7 @@ function mn_print_install_summary() {
   if [ "$MN_NO_RUNTIME" = "Y" ]; then
     printf '  %sStartup%s  Manual; no services started\n' "$DIM" "$RESET" >&3
   elif [ "$START_NOW" = "Y" ]; then
-    MN_INSTALL_STAGES=4
+    MN_INSTALL_STAGES=$((MN_INSTALL_STAGES + 1))
     printf '  %sStartup%s  Automatic\n' "$DIM" "$RESET" >&3
   else
     printf '  %sStartup%s  Manual; no services started\n' "$DIM" "$RESET" >&3
@@ -1436,41 +1119,94 @@ function mn_print_cli_verification_prompt() {
   print_detail "Command help: mn --help"
 }
 
-function mn_print_runtime_connect_command() {
-  # Read the endpoint written by startup. The local gRPC target can be loopback.
-  if ! "$VENV_DIR/bin/python" - "$INSTALL_DIR" >&3 2>/dev/null <<'PY_CONNECT'; then
+# The runtime owns interface selection. Report its advertised endpoint only
+# after checking that Podman published Core on the same interface and port.
+function mn_runtime_endpoint() {
+  "$1" - "$2" <<'PY_ENDPOINT'
+from ipaddress import ip_address
 from pathlib import Path
 import shlex
+import subprocess
 import sys
 
-from mn_sdk.runtime_connection import DEFAULT_PORT, normalize_target, read_object
+from mn_sdk_shared.config.loaders import read_env_file
+from mn_sdk_shared.runtime.connection import DEFAULT_PORT, normalize_target, read_object
 
 home = Path(sys.argv[1])
+settings = read_env_file(home / "docker-compose.env")
 grpc = read_object(home / "runtime-endpoints.json")["grpc"]
-host = grpc["host"]
-if ":" in host and not host.startswith("["):
-    host = f"[{host}]"
-port = int(grpc["port"])
-host = normalize_target(host, port).rsplit(":", 1)[0]
+bind = settings.get("MN_GRPC_LAN_BIND_HOST", "")
+if bind == "off":
+    raise SystemExit(2)
+if bind in ("", "auto"):
+    bind = settings.get("MN_GRPC_LAN_DETECTED_HOST", "")
+host = (settings.get("MN_NETWORK_ADVERTISE_HOST") or bind or grpc["host"]).strip("[]")
+try:
+    address = ip_address(host)
+except ValueError:
+    address = None
+name = host.lower().rstrip(".")
+if name in ("", "localhost", "localhost.localdomain") or name.endswith(".localhost") or (
+    address and (address.is_loopback or address.is_unspecified or address.is_link_local or address.is_multicast)
+):
+    raise SystemExit(3 if bind else 2)
+interface = ip_address(bind.strip("[]")) if bind else address
+port = int(settings.get("MN_GRPC_ADVERTISE_PORT") or grpc["port"])
+publication = subprocess.check_output(
+    ["podman", "port", "mirror-neuron-core", "50051/tcp"], text=True, timeout=5,
+)
+for line in publication.splitlines():
+    value, _, number = line.strip().rpartition(":")
+    try:
+        listener = ip_address(value.strip("[]"))
+    except ValueError:
+        continue
+    if number != str(port) or listener.is_loopback or listener.is_link_local or listener.is_multicast:
+        continue
+    if listener.is_unspecified:
+        if interface is None or listener.version == interface.version:
+            break
+    elif listener == interface or (
+        interface is None and str(listener) == settings.get("MN_GRPC_BIND_HOST", "").strip("[]")
+    ):
+        break
+else:
+    raise SystemExit(3)
+
+host = normalize_target(f"[{host}]" if ":" in host else host, port).rsplit(":", 1)[0]
 token = (home / "runtime.token").read_text(encoding="utf-8").strip()
 if not token:
     raise SystemExit(1)
-
 command = ["mn", "node", "add", host]
 if port != DEFAULT_PORT:
     command.extend(["--grpc-port", str(port)])
 command.extend(["--token", token])
 print("  Connect to this runtime")
 print(f"    {shlex.join(command)}")
-PY_CONNECT
-    print_warning "Could not display the runtime connection command. Check ${INSTALL_DIR}/runtime-endpoints.json and ${INSTALL_DIR}/runtime.token."
-  fi
+PY_ENDPOINT
+}
+
+function mn_verify_runtime_listener() {
+  local status=0
+  MN_INSTALL_CONNECT_COMMAND="$(mn_runtime_endpoint "$VENV_DIR/bin/python" "$INSTALL_DIR" 2>/dev/null)" || status=$?
+  case "$status" in
+  0) ;;
+  2) print_warning "No LAN endpoint advertised. This runtime is available locally." ;;
+  3)
+    print_error "Core did not publish its advertised LAN address and port. Check podman port mirror-neuron-core 50051/tcp and the network settings in ${INSTALL_DIR}/docker-compose.env."
+    return 1
+    ;;
+  *)
+    print_error "Could not verify the Core LAN endpoint. Check podman port mirror-neuron-core 50051/tcp and the runtime configuration in ${INSTALL_DIR}."
+    return 1
+    ;;
+  esac
 }
 
 function mn_print_install_complete() {
   printf '\n' >&3
   if [ "$MN_NO_RUNTIME" = "Y" ]; then
-    print_success "MirrorNeuron client installed ($((SECONDS - MN_INSTALL_STARTED))s)."
+    print_success "OtterDesk client installed ($((SECONDS - MN_INSTALL_STARTED))s)."
     printf '  Blueprints run on your remote node.\n' >&3
     printf '  Optional local API: mn-api (foreground)\n' >&3
     print_detail "Local API bearer credential: ${INSTALL_DIR}/api.token"
@@ -1481,12 +1217,15 @@ function mn_print_install_complete() {
     fi
   else
     if [ "$START_NOW" = "Y" ]; then
-      print_success "MirrorNeuron installed; runtime running ($((SECONDS - MN_INSTALL_STARTED))s)."
+      print_success "OtterDesk installed; runtime running ($((SECONDS - MN_INSTALL_STARTED))s)."
     else
-      print_success "MirrorNeuron installed ($((SECONDS - MN_INSTALL_STARTED))s)."
+      print_success "OtterDesk installed ($((SECONDS - MN_INSTALL_STARTED))s)."
     fi
-    if [ "${INSTALL_WEB_UI:-N}" = "Y" ]; then
-      printf '  Web UI: http://%s:%s\n' "${MN_WEB_UI_HOST:-localhost}" "${MN_WEB_UI_PORT:-55173}" >&3
+    if [ "${INSTALL_WEB_UI:-N}" = "Y" ] && [ "$START_NOW" = "Y" ]; then
+      local web_ui_host web_ui_port
+      web_ui_host="$(mn_read_env_value "$INSTALL_DIR/docker-compose.env" MN_WEB_UI_HOST)"
+      web_ui_port="$(mn_read_env_value "$INSTALL_DIR/docker-compose.env" MN_WEB_UI_PORT)"
+      printf '  Web UI: http://%s:%s\n' "${web_ui_host:-${MN_WEB_UI_HOST:-localhost}}" "${web_ui_port:-${MN_WEB_UI_PORT:-55173}}" >&3
     fi
     if [ "${INSTALL_CLI:-Y}" = "Y" ]; then
       if [ "$START_NOW" = "Y" ]; then
@@ -1502,38 +1241,110 @@ function mn_print_install_complete() {
     fi
   fi
   mn_print_cli_verification_prompt
-  if [ "$MN_NO_RUNTIME" != "Y" ] && [ "$START_NOW" = "Y" ]; then
-    mn_print_runtime_connect_command
+  if [ -n "$MN_INSTALL_CONNECT_COMMAND" ]; then
+    printf '%s\n' "$MN_INSTALL_CONNECT_COMMAND" >&3
   fi
 }
 
-function mn_run_runtime_compose() {
-  local log_dir="${TMPDIR:-/tmp}/mirror_neuron_install"
-  local log_file="${log_dir}/docker-compose.$$.log"
-  local status
-
-  if [ "$MN_INSTALL_VERBOSE" = "Y" ]; then
-    runtime_compose "$@"
-    return
-  fi
-
-  mkdir -p "$log_dir"
-  if runtime_compose "$@" >"$log_file" 2>&1; then
-    rm -f "$log_file"
-    return 0
-  else
-    status=$?
-  fi
-
-  print_error "Docker Compose failed. Details: $log_file"
-  printf '  Re-run with --verbose to show Compose output directly.\n' >&3
-  return "$status"
+function runtime_compose() {
+  "$VENV_DIR/bin/python" -m mn_sdk.containers.podman_compose --env-file "$RUNTIME_COMPOSE_ENV" -f "$RUNTIME_COMPOSE_FILE" "$@"
 }
 
 function mn_read_env_value() {
   local file="$1" key="$2"
   [ -f "$file" ] || return 0
   awk -F= -v key="$key" '$1 == key {print substr($0, index($0, "=") + 1); exit}' "$file"
+}
+
+function mn_restore_federation_settings() {
+  local config="$1" key value
+  [ -n "${MN_GRPC_LAN_BIND_HOST:-$(mn_read_env_value "$config" MN_GRPC_LAN_BIND_HOST)}" ] ||
+    [ -n "$(mn_read_env_value "$config" MN_GRPC_LAN_DETECTED_HOST)" ] || return 0
+  # Preserve the runtime's selected port and advertisements across reinstalls.
+  # An explicit installer environment setting takes precedence.
+  for key in MN_GRPC_LAN_BIND_HOST MN_GRPC_LAN_DETECTED_HOST MN_GRPC_ADVERTISE_PORT MN_NETWORK_ADVERTISE_HOST \
+    MN_GRPC_PORT \
+    MN_NATIVE_SDK_GRPC_ADVERTISE_HOST MN_LITELLM_ADVERTISE_HOST \
+    MN_SYNCTHING_ADVERTISE_HOST MN_SYNCTHING_API_KEY; do
+    if [ -z "${!key+x}" ]; then
+      value="$(mn_read_env_value "$config" "$key")" || return
+      [ -z "$value" ] || export "$key=$value"
+    fi
+  done
+}
+
+function mn_runtime_network_external() {
+  local network_name="$1"
+  # Compose templates and saved installations share these environment keys.
+  local configured="${MN_DOCKER_NETWORK_EXTERNAL:-}"
+  local labels compose_project compose_network
+
+  if [ -n "$configured" ]; then
+    printf '%s\n' "$configured"
+    return 0
+  fi
+
+  if ! labels="$(podman network inspect -f '{{ index .Labels "com.docker.compose.project" }}|{{ index .Labels "com.docker.compose.network" }}' "$network_name" 2>/dev/null)"; then
+    printf 'false\n'
+    return 0
+  fi
+
+  compose_project="${labels%%|*}"
+  compose_network="${labels#*|}"
+  if [ "$compose_project" = "mirror-neuron" ] && [ "$compose_network" = "runtime" ]; then
+    printf 'false\n'
+  else
+    print_warning "Podman network ${network_name} already exists outside this Compose project; reusing it as an external network."
+    printf 'true\n'
+  fi
+}
+
+function pull_context_engine_image() {
+  local image
+  image="$(mn_read_env_value "$RUNTIME_COMPOSE_ENV" "MN_MEMBRANE_ENGINE_IMAGE")"
+  [ -n "$image" ] || image="$(mn_read_env_value "$RUNTIME_COMPOSE_ENV" "ENGINE_IMAGE")"
+  [ -n "$image" ] || {
+    print_error "Membrane context-engine image is not configured."
+    return 1
+  }
+  case "$image" in
+  us-central1-docker.pkg.dev/mirrorneuron-public-packages/*)
+    if ! mn_pull_public_gar_image "$image"; then
+      print_error "Could not pull the public Membrane image from Google Artifact Registry."
+      return 1
+    fi
+    ;;
+  *)
+    runtime_compose pull membrane-context-engine
+    ;;
+  esac
+}
+
+function remove_stale_runtime_container() {
+  local name="$1"
+  local project
+
+  if ! podman container inspect "$name" >/dev/null 2>&1; then
+    return 0
+  fi
+
+  project="$(podman container inspect -f '{{ index .Config.Labels "com.docker.compose.project" }}' "$name" 2>/dev/null || true)"
+  if [ "$project" = "mirror-neuron" ]; then
+    return 0
+  fi
+
+  podman rm -f "$name" >/dev/null 2>&1 || true
+}
+
+function prepare_runtime_compose_sidecars() {
+  remove_stale_runtime_container mirror-neuron-context-engine-model
+  if [ "$INSTALL_REDIS" = "Y" ]; then
+    remove_stale_runtime_container mirror-neuron-redis
+  fi
+  if [ "$INSTALL_CONTEXT_ENGINE" = "Y" ]; then
+    remove_stale_runtime_container mirror-neuron-context-engine
+    mn_prepare_membrane_image
+  fi
 }
 
 function mn_runtime_port_settings() {
@@ -1555,21 +1366,19 @@ function mn_runtime_port_settings() {
     fi
     printf '%s=%s\n' "$start_key" "$start" "$end_key" "$end" "$policy_key" "$policy"
   done
-}
 
-function mn_prepare_openshell_gateway_for_start() {
-  [ "$INSTALL_OPENSHELL" = "Y" ] || return 0
-  # Compose creates its network before we resolve the Linux bridge address.
-  # Persist the final endpoint before the host-native watchdog inherits it.
-  mn_run_runtime_compose create openshell
-  reconcile_openshell_gateway_bind_host "${MN_DOCKER_NETWORK_NAME:-mirror-neuron-runtime}"
+  # Empty values let the runtime select available Syncthing ports. A default
+  # written here would be treated as an explicit pin, preventing that search.
+  printf 'MN_SYNCTHING_GUI_PORT=%s\nMN_SYNCTHING_SYNC_PORT=%s\n' \
+    "${MN_SYNCTHING_GUI_PORT:-}" "${MN_SYNCTHING_SYNC_PORT:-}"
 }
 
 function mn_run_runtime_start_command() {
   local log_dir="${TMPDIR:-/tmp}/mirror_neuron_install"
   local log_file="${log_dir}/runtime-start.$$.log"
-  local status busy_port="" bind_error
+  local status busy_port="" port_setting="" bind_error
   local bind_error_pattern='(failed to bind host port |Bind for |listen tcp[46]? )[^[:space:]]+:([0-9]+)(/tcp: address already in use| failed: port is already allocated|: bind: address already in use)'
+  local syncthing_error_pattern='(MN_SYNCTHING_(GUI|SYNC)_PORT)=([0-9]+) is already in use[.]'
 
   # Never hide command output while leaving it attached to interactive input.
   # A future CLI prompt must be visible instead of appearing as an installer hang.
@@ -1589,216 +1398,421 @@ function mn_run_runtime_start_command() {
       status=$?
     fi
     print_warning "Runtime startup details: $log_file"
-    bind_error="$(grep -m 1 -E "$bind_error_pattern" "$log_file" || true)"
-    if [[ "$bind_error" =~ $bind_error_pattern ]]; then
+    bind_error="$(grep -m 1 -E "$bind_error_pattern|$syncthing_error_pattern" "$log_file" || true)"
+    if [[ "$bind_error" =~ $syncthing_error_pattern ]]; then
+      port_setting="${BASH_REMATCH[1]}"
+      busy_port="${BASH_REMATCH[3]}"
+    elif [[ "$bind_error" =~ $bind_error_pattern ]]; then
       busy_port="${BASH_REMATCH[2]}"
     fi
   fi
 
-  if [ -n "$busy_port" ]; then
-    print_error "Runtime startup failed. Docker could not publish TCP port $busy_port because it is already in use. Free the port or change its mapping, then retry mn-runtime start."
+  if [ -n "$port_setting" ]; then
+    print_error "Runtime startup failed. $port_setting=$busy_port is already in use. Set $port_setting to a free port, then retry mn-runtime start."
+  elif [ -n "$busy_port" ]; then
+    print_error "Runtime startup failed. Podman could not publish TCP port $busy_port because it is already in use. Free the port or change its mapping, then retry mn-runtime start."
   else
     print_error "Runtime startup failed. Resolve the reported error, then retry mn-runtime start."
   fi
   return "$status"
 }
 
+function mn_wac_matches() {
+  [ -f "$1" ] && "$VENV_DIR/bin/python" -c '
+import hashlib, sys
+with open(sys.argv[1], "rb") as binary:
+    sys.exit(hashlib.file_digest(binary, "sha256").hexdigest() != sys.argv[2])
+' "$1" "$2"
+}
+
+function mn_install_wac() (
+  local platform target digest binary="wac" staged
+  platform="$(uname -s):$(uname -m)"
+  case "$platform" in
+  Darwin:arm64 | Darwin:aarch64)
+    target=aarch64-apple-darwin
+    digest=891af0e6d591481daed3a7c52a3dc20fd34cc326e6e955d4c8fd85c4b1835e3d
+    ;;
+  Darwin:x86_64)
+    target=x86_64-apple-darwin
+    digest=805ff57132b81dfcd1f25632e5928eac1d5a1e1a32dead48e73f108571da4e17
+    ;;
+  Linux:aarch64 | Linux:arm64)
+    target=aarch64-unknown-linux-musl
+    digest=80fe01c4cbf1e59526069d46f51a8a396be6f8df09ecc060d949181a317c08f5
+    ;;
+  Linux:x86_64)
+    target=x86_64-unknown-linux-musl
+    digest=7cd490edbd452221ef89e6750fc43eacc9b71b1242095eb577cb9a3bf0d3beda
+    ;;
+  MINGW*:x86_64 | MSYS*:x86_64 | CYGWIN*:x86_64 | MINGW*:aarch64 | MSYS*:aarch64 | CYGWIN*:aarch64 | MINGW*:arm64 | MSYS*:arm64 | CYGWIN*:arm64)
+    target=x86_64-pc-windows-gnu
+    digest=33d92a2a73db1f8de69538038e594a14cc8f9e6feb8138bf29fdaf2598d425d9
+    binary=wac.exe
+    ;;
+  *)
+    print_error "No WAC runtime binary is available for $platform."
+    return 1
+    ;;
+  esac
+  mkdir -p "$BIN_DIR"
+  if mn_wac_matches "$BIN_DIR/$binary" "$digest"; then
+    chmod 755 "$BIN_DIR/$binary"
+    return
+  fi
+  staged="$(mktemp "$BIN_DIR/.wac.XXXXXX")"
+  trap 'rm -f "$staged"' EXIT
+  curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 180 \
+    -o "$staged" "https://github.com/bytecodealliance/wac/releases/download/$MN_WAC_VERSION/wac-cli-$target" || return 1
+  if ! mn_wac_matches "$staged" "$digest"; then
+    print_error "WAC $MN_WAC_VERSION checksum verification failed for $target."
+    return 1
+  fi
+  chmod 755 "$staged" && mv -f "$staged" "$BIN_DIR/$binary"
+)
+
+function mn_linux_worker_target() {
+  case "$(uname -m)" in
+  arm64 | aarch64) echo aarch64-unknown-linux-gnu ;;
+  x86_64 | amd64) echo x86_64-unknown-linux-gnu ;;
+  *)
+    print_error "No mn-sdk worker release for $(uname -m)."
+    return 1
+    ;;
+  esac
+}
+
+function mn_python_index_url() {
+  if [ -n "${MN_PIP_INDEX_URL:-${MN_PYTHON_INDEX_URL:-}}" ]; then
+    printf '%s\n' "${MN_PIP_INDEX_URL:-$MN_PYTHON_INDEX_URL}"
+  elif [ -n "${MN_GAR_PROJECT:-}" ]; then
+    printf 'https://%s-python.pkg.dev/%s/%s/simple/\n' \
+      "${MN_GAR_LOCATION:-$MN_DEFAULT_PYTHON_GAR_LOCATION}" "$MN_GAR_PROJECT" \
+      "${MN_GAR_REPOSITORY:-$MN_DEFAULT_PYTHON_GAR_REPOSITORY}"
+  else
+    printf '%s\n' "$MN_DEFAULT_PIP_INDEX_URL"
+  fi
+}
+
+# Install the mn-sdk authoring wheel into $VENV_DIR and register the worker
+# wheel, agent catalog and first-party providers. The native host binaries
+# must already be in $VENV_DIR/bin.
+function mn_install_sdk_environment() (
+  local wheel=$1 motifs_root=$2 skills_root=$3 context=$4 local_connections=${5:-}
+  local extras=source-providers wheel_root="$VENV_DIR/share/mn-sdk/wheels"
+  set -e
+  if [ "$context" = Y ]; then extras+=",context"; fi
+  local -a index_args=(--index-url "$(mn_python_index_url)")
+  index_args+=(--extra-index-url "${MN_PIP_EXTRA_INDEX_URL:-${MN_PYTHON_EXTRA_INDEX_URL:-https://pypi.org/simple}}")
+  if [ -n "${MN_SDK_WHEELHOUSE:-}" ]; then index_args=(--no-index --find-links "$MN_SDK_WHEELHOUSE"); fi
+  "$VENV_DIR/bin/python" -m pip install "${index_args[@]}" "${wheel}[${extras}]" || exit 1
+  # Core's Python worker bridge installs this same wheel on the selected node.
+  mkdir -p "$wheel_root" || exit 1
+  install -m 644 "$wheel" "$wheel_root/${wheel##*/}" || exit 1
+  printf '%s\n' "${wheel##*/}" >"$wheel_root/worker-wheel.tmp" || exit 1
+  mv -f "$wheel_root/worker-wheel.tmp" "$wheel_root/worker-wheel" || exit 1
+  # The motif catalog holds workflow motifs, handler components and runtime-node templates.
+  local motifs="$VENV_DIR/share/mn-motifs" part
+  rm -rf "$motifs.tmp" && mkdir -p "$motifs.tmp" || exit 1
+  for part in index.json graphs components commands agents; do
+    cp -R "$motifs_root/$part" "$motifs.tmp/" || exit 1
+  done
+  # Opening the catalog verifies every pinned template digest.
+  "$VENV_DIR/bin/mn-sdk" agent "$motifs.tmp" mn-motifs.worker_python_host@1 >/dev/null || exit 1
+  rm -rf "$motifs" && mv "$motifs.tmp" "$motifs" || exit 1
+  if [ -n "$skills_root" ]; then
+    "$VENV_DIR/bin/python" -m pip install --no-deps "$local_connections" || exit 1
+    "$VENV_DIR/bin/python" -I -m mn_sdk.integrations.local_providers --skills "$skills_root" || exit 1
+  fi
+  "$VENV_DIR/bin/python" -I -c 'import mn_sdk; from mn_sdk.blueprints import compile_blueprint' || exit 1
+  "$VENV_DIR/bin/python" -m pip check || exit 1
+  "$VENV_DIR/bin/mn-runtime" --version >/dev/null
+)
+
+# Download one file of a GAR generic package and verify its published checksum.
+# Usage: mn_gar_generic_file PACKAGE VERSION FILE DEST [quiet]
+# Returns 1 when the file cannot be downloaded and 2 when its checksum fails.
+function mn_gar_generic_file() {
+  local package=$1 version=$2 file=$3 dest=$4 quiet=${5:-} base expected actual
+  local project="${MN_GAR_PROJECT:-$MN_DEFAULT_CORE_GAR_PROJECT}" region="${MN_GAR_LOCATION:-$MN_DEFAULT_CORE_GAR_LOCATION}"
+  local repo="${MN_GENERIC_GAR_REPOSITORY:-${MN_SDK_GAR_REPOSITORY:-mirrorneuron-binaries}}"
+  base="https://artifactregistry.googleapis.com/download/v1/projects/$project/locations/$region/repositories/$repo/files/$package%3A$version%3A"
+  if ! curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 "$base$file:download?alt=media" -o "$dest" 2>/dev/null ||
+    ! curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 "$base$file.sha256:download?alt=media" -o "$dest.sha256" 2>/dev/null; then
+    rm -f "$dest" "$dest.sha256"
+    [ -n "$quiet" ] || print_error "Cannot download $package $version ($file) from GAR."
+    return 1
+  fi
+  expected="$(awk 'NR == 1 {print $1}' "$dest.sha256")"
+  if command -v shasum >/dev/null; then actual="$(shasum -a 256 "$dest")"; else actual="$(sha256sum "$dest")"; fi
+  rm -f "$dest.sha256"
+  if ! [[ "$expected" =~ ^[a-fA-F0-9]{64}$ ]] || [ "${actual%% *}" != "$expected" ]; then
+    print_error "Invalid checksum for $package $version ($file)."
+    return 2
+  fi
+}
+
+# Download one file of the mn-sdk release and verify its published checksum.
+function mn_sdk_release_file() {
+  local file=$1 dest=$2 version=$3 base expected actual
+  local project="${MN_GAR_PROJECT:-$MN_DEFAULT_CORE_GAR_PROJECT}" region="${MN_GAR_LOCATION:-$MN_DEFAULT_CORE_GAR_LOCATION}"
+  local repo="${MN_SDK_GAR_REPOSITORY:-mirrorneuron-binaries}"
+  base="https://artifactregistry.googleapis.com/download/v1/projects/$project/locations/$region/repositories/$repo/files/mn-sdk%3A$version%3A"
+  if ! curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 "$base$file:download?alt=media" -o "$dest" ||
+    ! curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 "$base$file.sha256:download?alt=media" -o "$dest.sha256"; then
+    print_error "Cannot download mn-sdk $version ($file) from GAR."
+    return 1
+  fi
+  expected="$(awk 'NR == 1 {print $1}' "$dest.sha256")"
+  if command -v shasum >/dev/null; then actual="$(shasum -a 256 "$dest")"; else actual="$(sha256sum "$dest")"; fi
+  rm -f "$dest.sha256"
+  if ! [[ "$expected" =~ ^[a-fA-F0-9]{64}$ ]] || [ "${actual%% *}" != "$expected" ]; then
+    print_error "Invalid checksum for mn-sdk $version ($file)."
+    return 1
+  fi
+}
+
+# Fetch the mn-sdk wheel for VERSION into DIR from the public pip index. pip
+# checks the index's sha256 for the file. Releases before the wheel moved to the
+# index still carry it in the mn-sdk generic package, so fall back to that.
+function mn_fetch_sdk_wheel() {
+  local version=$1 dir=$2 wheel python="${MN_SDK_FETCH_PYTHON:-$VENV_DIR/bin/python}"
+  wheel="$dir/mn_sdk-${version#v}-py3-none-any.whl"
+  if "$python" -m pip download --quiet --no-deps --only-binary=:all: --dest "$dir" \
+    --index-url "$(mn_python_index_url)" \
+    "mn-sdk==${version#v}" >/dev/null 2>&1 && [ -f "$wheel" ]; then
+    printf '%s\n' "$wheel"
+    return
+  fi
+  mn_sdk_release_file "${wheel##*/}" "$wheel" "$version" || return 1
+  printf '%s\n' "$wheel"
+}
+
+# Fetch the mn-motifs catalog archive. Older installs pinned it inside mn-sdk.
+function mn_fetch_motifs() {
+  local version=$1 sdk_version=$2 dest=$3 status=0
+  mn_gar_generic_file mn-motifs "$version" mn-motifs.tar.gz "$dest" quiet || status=$?
+  case "$status" in
+  0) return 0 ;;
+  # Not published as its own package: the archive is still in the mn-sdk release.
+  1) mn_sdk_release_file mn-motifs.tar.gz "$dest" "$sdk_version" ;;
+  *) return 1 ;;
+  esac
+}
+
+function mn_prepare_released_sdk() (
+  local version=$1 context=$2 motifs_version=$3 stage=$4 target worker name wheel extras=source-providers
+  set -e
+  target="$(mn_client_target)" || exit 1
+  worker="$(mn_linux_worker_target)" || exit 1
+  mkdir -p "$stage/bin" "$stage/worker" "$stage/mn-motifs" "$stage/wheels" || exit 1
+  for name in mn-sdk mn-runtime mn-native-sdk-grpc; do
+    mn_sdk_release_file "$name-$target" "$stage/bin/$name" "$version" || exit 1
+    chmod 755 "$stage/bin/$name" || exit 1
+    "$stage/bin/$name" --version >/dev/null || exit 1
+  done
+  # Sandbox and container workers run the Linux CLI for this CPU.
+  if [ "$worker" = "$target" ]; then
+    cp "$stage/bin/mn-sdk" "$stage/worker/mn-sdk" || exit 1
+  else
+    mn_sdk_release_file "mn-sdk-$worker" "$stage/worker/mn-sdk" "$version" || exit 1
+  fi
+  chmod 755 "$stage/worker/mn-sdk" || exit 1
+  MN_SDK_FETCH_PYTHON="$MN_PYTHON_BIN"
+  wheel="$(mn_fetch_sdk_wheel "$version" "$stage")" || exit 1
+  mn_fetch_motifs "v${motifs_version#v}" "$version" "$stage/mn-motifs.tar.gz" || exit 1
+  tar -xzf "$stage/mn-motifs.tar.gz" -C "$stage/mn-motifs" || exit 1
+  "$stage/bin/mn-sdk" agent "$stage/mn-motifs" mn-motifs.worker_python_host@1 >/dev/null || exit 1
+  [ "$context" != Y ] || extras+=,context
+  "$MN_PYTHON_BIN" -m pip wheel --only-binary=:all: --wheel-dir "$stage/wheels" \
+    --index-url "$(mn_python_index_url)" \
+    --extra-index-url "${MN_PIP_EXTRA_INDEX_URL:-${MN_PYTHON_EXTRA_INDEX_URL:-https://pypi.org/simple}}" \
+    "${wheel}[${extras}]" || exit 1
+)
+
+function mn_install_released_sdk() (
+  local version=$1 context=$2 motifs_version=${3:-$MN_DEFAULT_MOTIFS_VERSION} wheel
+  stage="${MN_SDK_RELEASE_STAGE:-}"
+  set -e
+  if [ -z "$stage" ]; then
+    stage="$(mktemp -d "${TMPDIR:-/tmp}/mn-sdk-release.XXXXXXXX")" || exit 1
+    trap 'rm -rf -- "$stage"' EXIT
+    mn_prepare_released_sdk "$version" "$context" "$motifs_version" "$stage" || exit 1
+  fi
+  mkdir -p "$VENV_DIR/bin" "$VENV_DIR/share/mn-sdk/worker" || exit 1
+  cp "$stage/bin/"* "$VENV_DIR/bin/" || exit 1
+  cp "$stage/worker/mn-sdk" "$VENV_DIR/share/mn-sdk/worker/mn-sdk" || exit 1
+  wheel="$stage/wheels/mn_sdk-${version#v}-py3-none-any.whl"
+  MN_SDK_WHEELHOUSE="$stage/wheels"
+  mn_install_sdk_environment "$wheel" "$stage/mn-motifs" "" "$context"
+)
+
+# Prepare replacements before stopping services. Backups remain at their
+# original paths on rollback so Python entrypoint shebangs stay valid.
+function mn_binary_begin_install() {
+  MN_BINARY_BACKUP="$(mktemp -d "$INSTALL_DIR/.release-install.XXXXXXXX")" || return 1
+  chmod 700 "$MN_BINARY_BACKUP"
+  mkdir -p "$MN_BINARY_BACKUP/saved/bin" "$MN_BINARY_BACKUP/saved/package-index"
+  MN_BINARY_ACTIVATED=N
+  MN_BINARY_STOPPED=N
+  MN_BINARY_WAS_RUNNING=N
+  MN_BINARY_HAD_RUNTIME=N
+  if [ -e "$VENV_DIR" ] || [ -L "$VENV_DIR" ]; then MN_BINARY_HAD_RUNTIME=Y; fi
+  local item
+  for item in bin/mn bin/mn-api bin/mn-client-support bin/mn-web-ui-server bin/mn-sdk bin/mn-runtime server.sh install_metadata.json docker-compose.yml docker-compose.env package-index/python-packages.toml client-current webui web-ui-source; do
+    if [ -f "$INSTALL_DIR/$item" ] || [ -L "$INSTALL_DIR/$item" ]; then
+      cp -pP "$INSTALL_DIR/$item" "$MN_BINARY_BACKUP/saved/$item" || return 1
+    fi
+  done
+  if [ -f "$INSTALL_METADATA_FILE" ]; then cp -p "$INSTALL_METADATA_FILE" "$MN_BINARY_BACKUP/install_metadata.json"; fi
+  MN_BINARY_OLD_IMAGE=""
+  trap 'mn_binary_install_exit; mn_reset_release_lock' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+}
+
+function mn_binary_install_exit() {
+  local status=$? item
+  [ -d "${MN_BINARY_BACKUP:-}" ] || return 0
+  # A fresh client remains useful when Podman or release preflight is unavailable.
+  if [ "$MN_BINARY_ACTIVATED" = N ] && [ "$MN_BINARY_HAD_RUNTIME" = N ] && [ ! -L "$MN_BINARY_BACKUP/saved/client-current" ]; then
+    rm -rf "$MN_BINARY_BACKUP"
+    MN_BINARY_BACKUP=""
+    return 0
+  fi
+  if [ "$status" -ne 0 ]; then
+    if [ "$MN_BINARY_ACTIVATED" = Y ]; then
+      if compgen -G "$INSTALL_DIR/.pids/*.pid" >/dev/null && [ -x "$INSTALL_DIR/venv/bin/mn-runtime" ]; then
+        MN_HOME="$INSTALL_DIR" "$INSTALL_DIR/venv/bin/mn-runtime" stop >/dev/null 2>&1 || {
+          print_error "Could not stop the replacement runtime. Recovery files: $MN_BINARY_BACKUP"
+          return 1
+        }
+      fi
+      rm -rf "$INSTALL_DIR/venv"
+      if [ -e "$MN_BINARY_BACKUP/venv" ] || [ -L "$MN_BINARY_BACKUP/venv" ]; then
+        mv "$MN_BINARY_BACKUP/venv" "$INSTALL_DIR/venv" || return 1
+      fi
+    fi
+    for item in bin/mn bin/mn-api bin/mn-client-support bin/mn-web-ui-server bin/mn-sdk bin/mn-runtime server.sh install_metadata.json docker-compose.yml docker-compose.env package-index/python-packages.toml client-current webui web-ui-source; do
+      if [ -f "$MN_BINARY_BACKUP/saved/$item" ] || [ -L "$MN_BINARY_BACKUP/saved/$item" ]; then
+        rm -f "$INSTALL_DIR/$item"
+        cp -pP "$MN_BINARY_BACKUP/saved/$item" "$INSTALL_DIR/$item" || return 1
+      elif [ -f "$INSTALL_DIR/$item" ] || [ -L "$INSTALL_DIR/$item" ]; then
+        rm -f "$INSTALL_DIR/$item" || return 1
+      fi
+    done
+    if [ "$MN_BINARY_ACTIVATED" = Y ] && [ -n "$MN_BINARY_OLD_IMAGE" ]; then
+      podman image tag "$MN_BINARY_OLD_IMAGE" mirror-neuron-core:latest || return 1
+    fi
+    print_warning "Restored the previous runtime files after installation failed."
+    if [ "$MN_BINARY_STOPPED" = Y ] && [ "$MN_BINARY_WAS_RUNNING" = Y ]; then
+      MN_HOME="$INSTALL_DIR" "$INSTALL_DIR/venv/bin/mn-runtime" start >/dev/null 2>&1 ||
+        print_warning "Previous runtime could not restart. Next: run mn-runtime start."
+    fi
+  fi
+  rm -rf "$MN_BINARY_BACKUP"
+  MN_BINARY_BACKUP=""
+}
+
+function mn_binary_activate_install() {
+  local old_runtime="$INSTALL_DIR/venv/bin/mn-runtime"
+  # Reconciliation needs the current Core and native SDK, before stop and
+  # before moving their virtual environment into the rollback directory.
+  mn_reconcile_native_resources_before_reinstall
+  if [ -x "$old_runtime" ]; then
+    if MN_HOME="$INSTALL_DIR" "$old_runtime" status --json >/dev/null 2>&1; then MN_BINARY_WAS_RUNNING=Y; fi
+    MN_BINARY_STOPPED=Y
+    MN_HOME="$INSTALL_DIR" "$old_runtime" stop || return 1
+  elif compgen -G "$INSTALL_DIR/.pids/*.pid" >/dev/null; then
+    print_error "Cannot stop owned host services without the installed mn-runtime. Repair that executable before reinstalling."
+    return 1
+  fi
+  if [ -e "$VENV_DIR" ] || [ -L "$VENV_DIR" ]; then mv "$VENV_DIR" "$MN_BINARY_BACKUP/venv" || return 1; fi
+  MN_BINARY_ACTIVATED=Y
+  mn_stop_runtime_containers_for_reinstall
+}
+
 function mn_configure_installed_runtime() {
-  run_quiet "runtime-installation" "$VENV_DIR/bin/python" -m mn_runtime.lifecycle prepare --role "$MN_INSTALL_ROLE"
-  "$VENV_DIR/bin/python" - "$INSTALL_DIR" <<'PY_LAUNCHER'
+  print_step "Preparing WAC $MN_WAC_VERSION for WebAssembly blueprints"
+  mn_install_wac || return 1
+  export PATH="$BIN_DIR:$PATH"
+  local client_command
+  # Runtime lifecycle also looks for the selected client commands in the venv.
+  for client_command in "$INSTALL_DIR"/client-current/bin/*; do
+    [ -e "$client_command" ] || continue
+    client_command="${client_command##*/}"
+    ln -sfn "$BIN_DIR/$client_command" "$VENV_DIR/bin/$client_command"
+  done
+  MN_HOME="$INSTALL_DIR" "$VENV_DIR/bin/mn-runtime" prepare --role "$MN_INSTALL_ROLE" || return 1
+  "$VENV_DIR/bin/python" - "$INSTALL_DIR" <<'PY_MN_SDK_LAUNCHER'
+import os
 from pathlib import Path
-import shlex, sys
+import shlex
+import sys
+import tempfile
+
 home = Path(sys.argv[1]).resolve()
 (home / "bin").mkdir(exist_ok=True)
-command = "#!/usr/bin/env bash\nset -euo pipefail\nexport MN_HOME=" + shlex.quote(str(home)) + "\nexec " + shlex.quote(str(home / "venv/bin/python")) + ' -m mn_runtime.lifecycle "$@"\n'
-for target in (home / "bin/mn-runtime", home / "server.sh"):
-    target.write_text(command)
-    target.chmod(0o700)
-PY_LAUNCHER
+for destination, binary in (("bin/mn-runtime", "mn-runtime"), ("server.sh", "mn-runtime"), ("bin/mn-sdk", "mn-sdk")):
+    target = home / destination
+    with tempfile.NamedTemporaryFile(mode="w", dir=target.parent, delete=False) as script:
+        script.write("#!/usr/bin/env bash\nset -eu\nexport MN_HOME=" + shlex.quote(str(home))
+                     + '\nexport PATH="$MN_HOME/bin:$PATH"\n'
+                     + 'export MN_MOTIFS_ROOT="${MN_MOTIFS_ROOT:-$MN_HOME/venv/share/mn-motifs}"\n'
+                     + 'exec "$MN_HOME/venv/bin/' + binary + '" "$@"\n')
+    os.chmod(script.name, 0o700)
+    os.replace(script.name, target)
+PY_MN_SDK_LAUNCHER
+  if [ "${START_NOW:-N}" = Y ] && [ "$(uname -s)" = Linux ] && [ -d /run/systemd/system ]; then
+    function mn_start_installed_runtime() {
+      mn_run_runtime_start_command "$VENV_DIR/bin/python" -m mn_sdk.host.boot_service --start "$INSTALL_DIR"
+    }
+  fi
+  function runtime_compose() {
+    MN_HOME="$INSTALL_DIR" "$VENV_DIR/bin/mn-runtime" compose -- "$@"
+  }
+}
+
+function mn_begin_runtime_install() {
+  mn_print_stage "Installing the execution runtime"
+  if ! mn_prepare_runtime_podman; then
+    print_error "Podman setup failed. Check the Podman output and rerun the installer."
+    return 1
+  fi
+  mn_print_stage_result "Container engine" "Podman ready"
+}
+
+function mn_start_installed_runtime() {
+  mn_run_runtime_start_command "$BIN_DIR/mn-runtime" start
+}
+
+function mn_finish_runtime_install() {
+  if [ "$START_NOW" = "Y" ]; then
+    if [ "$INSTALL_REDIS" = "Y" ] || [ "$INSTALL_CONTEXT_ENGINE" = "Y" ]; then
+      prepare_runtime_compose_sidecars
+    fi
+  elif [ "$INSTALL_CONTEXT_ENGINE" = "Y" ]; then
+    mn_prepare_membrane_image
+  fi
+
+  if [ -z "$MN_INSTALL_CLIENT_COMPONENTS" ]; then mn_write_shell_environment; fi
+  mn_print_stage_result "Runtime installation" "Complete"
+  if [ "$START_NOW" = "Y" ]; then
+    mn_print_stage "Starting and verifying the runtime"
+    if [ "$MN_INSTALL_MODE" = local ]; then
+      "$BIN_DIR/mn-runtime" stop >/dev/null 2>&1 || true
+    fi
+    mn_start_installed_runtime || return 1
+    mn_verify_runtime_listener || return 1
+    mn_print_stage_result "Runtime verification" "Ready"
+  else
+    printf '  ○ %-22s Skipped (--no-start)\n' "Runtime verification" >&3
+  fi
 }
 
 function mn_is_client_home() {
   [ -f "$1/install_metadata.json" ] && grep -Eq '"install_role"[[:space:]]*:[[:space:]]*"client"' "$1/install_metadata.json"
 }
-
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-  --mode)
-    shift
-    if [ "$#" -eq 0 ]; then
-      echo "install.sh: --mode requires one of github, local, or binary." >&3
-      print_unified_usage
-      exit 1
-    fi
-    MN_INSTALL_MODE="$1"
-    MN_INSTALL_MODE_EXPLICIT="Y"
-    ;;
-  --mode=*)
-    MN_INSTALL_MODE="${1#*=}"
-    MN_INSTALL_MODE_EXPLICIT="Y"
-    ;;
-  --version)
-    shift
-    if [ "$#" -eq 0 ]; then
-      echo "install.sh: --version requires a release tag such as ${MN_DEFAULT_INSTALL_VERSION}." >&3
-      print_unified_usage
-      exit 1
-    fi
-    MN_INSTALL_VERSION="$1"
-    ;;
-  --version=*)
-    MN_INSTALL_VERSION="${1#*=}"
-    ;;
-  -h | --help)
-    MN_INSTALL_HELP_REQUESTED="Y"
-    ;;
-  --help-all)
-    MN_INSTALL_HELP_REQUESTED="Y"
-    MN_INSTALL_HELP_ALL="Y"
-    ;;
-  -v | --verbose)
-    MN_INSTALL_VERBOSE="Y"
-    ;;
-  --build-membrane)
-    MN_BUILD_MEMBRANE="Y"
-    ;;
-  --reset)
-    MN_INSTALL_RESET="Y"
-    ;;
-  --detect-only)
-    MN_INSTALL_DETECT_ONLY="Y"
-    ;;
-  --start-docker)
-    MN_INSTALL_START_DOCKER="Y"
-    ;;
-  --no-runtime)
-    MN_NO_RUNTIME="Y"
-    ;;
-  --runtime-only)
-    MN_RUNTIME_ONLY="Y"
-    ;;
-  *)
-    MN_INSTALL_ARGS+=("$1")
-    ;;
-  esac
-  shift
-done
-
-if [ "$MN_NO_RUNTIME" = "Y" ] && [ "$MN_RUNTIME_ONLY" = "Y" ]; then
-  printf 'error: --no-runtime and --runtime-only cannot be combined.\n' >&3
-  exit 1
-fi
-if [ "$MN_INSTALL_MODE" != binary ]; then
-  if [ "$MN_NO_RUNTIME" = "Y" ] || [ "$MN_RUNTIME_ONLY" = "Y" ]; then
-    if [ "$MN_NO_RUNTIME" = "Y" ]; then role_flag="--no-runtime"; else role_flag="--runtime-only"; fi
-    printf 'notice: %s is ignored in %s source mode; both the surface and runtime are installed.\n' "$role_flag" "$MN_INSTALL_MODE" >&3
-    MN_NO_RUNTIME="N"
-    MN_RUNTIME_ONLY="N"
-  fi
-elif [ "$MN_NO_RUNTIME" = "Y" ]; then
-  MN_INSTALL_ROLE="client"
-  export MN_HOME="${MN_HOME:-${HOME}/.mn-client}"
-elif [ "$MN_RUNTIME_ONLY" = "Y" ]; then
-  MN_INSTALL_ROLE="runtime"
-  export MN_HOME="${MN_HOME:-${HOME}/.mn-runtime}"
-fi
-export MN_INSTALL_ROLE
-
-if [ "$MN_INSTALL_START_DOCKER" = "Y" ]; then
-  if [ "$MN_INSTALL_MODE_EXPLICIT" = "Y" ] || [ -n "$MN_INSTALL_VERSION" ] ||
-    [ "$MN_INSTALL_DETECT_ONLY" = "Y" ] || [ "$MN_INSTALL_RESET" = "Y" ] ||
-    [ "$MN_BUILD_MEMBRANE" = "Y" ] || [ "$MN_NO_RUNTIME" = "Y" ] || [ "$MN_RUNTIME_ONLY" = "Y" ] || [ "${#MN_INSTALL_ARGS[@]}" -ne 0 ]; then
-    printf 'error: --start-docker cannot be combined with detection or installation options.\n' >&3
-    exit 1
-  fi
-  if [ "$MN_INSTALL_HELP_REQUESTED" = "Y" ]; then
-    print_unified_usage
-    exit 0
-  fi
-  mn_start_docker
-  exit 0
-fi
-
-if [ "$MN_INSTALL_DETECT_ONLY" = "Y" ]; then
-  if [ "$MN_INSTALL_MODE_EXPLICIT" = "Y" ] || [ -n "$MN_INSTALL_VERSION" ] ||
-    [ "$MN_INSTALL_HELP_REQUESTED" = "Y" ] || [ "$MN_INSTALL_VERBOSE" = "Y" ] ||
-    [ "$MN_INSTALL_RESET" = "Y" ] || [ "$MN_BUILD_MEMBRANE" = "Y" ] ||
-    [ "${#MN_INSTALL_ARGS[@]}" -ne 0 ]; then
-    echo "install.sh: --detect-only cannot be combined with installation options." >&3
-    exit 1
-  fi
-  mn_detect_runtime
-  exit 0
-fi
-
-case "$MN_INSTALL_MODE" in
-github | local | binary) ;;
-*)
-  echo "install.sh: invalid --mode '$MN_INSTALL_MODE'. Expected github, local, or binary." >&3
-  print_unified_usage
-  exit 1
-  ;;
-esac
-
-case "$MN_INSTALL_MODE" in
-local) MN_USE_LOCAL_SKILLS="${MN_USE_LOCAL_SKILLS:-1}" ;;
-github | binary) MN_USE_LOCAL_SKILLS="${MN_USE_LOCAL_SKILLS:-0}" ;;
-esac
-export MN_USE_LOCAL_SKILLS
-
-# Source builds are a local-development option. Other modes ignore the flag.
-if [ "$MN_INSTALL_MODE" != "local" ]; then
-  MN_BUILD_MEMBRANE="N"
-fi
-
-if [ -n "$MN_INSTALL_VERSION" ]; then
-  mn_validate_version_tag_or_exit "$MN_INSTALL_VERSION"
-fi
-
-if [ "$MN_INSTALL_MODE" = "local" ] && [ -n "$MN_INSTALL_VERSION" ]; then
-  echo "install.sh: --version is supported only for binary and github modes. Use --mode local without --version for local source installs." >&3
-  exit 1
-fi
-
-if [ "$MN_INSTALL_HELP_REQUESTED" = "Y" ]; then
-  if [ "$MN_INSTALL_HELP_ALL" = "Y" ]; then
-    print_extended_usage
-    MN_INSTALL_ARGS+=("--help")
-  elif [ "$MN_NO_RUNTIME" = "Y" ]; then
-    print_unified_usage
-    exit 0
-  elif [ "$MN_INSTALL_MODE_EXPLICIT" = "Y" ]; then
-    MN_INSTALL_ARGS+=("--help")
-  else
-    print_unified_usage
-    exit 0
-  fi
-fi
-
-export MN_INSTALL_VERSION
-export MN_HOME="${MN_HOME:-${HOME}/.mn}"
-
-if [ "$MN_INSTALL_HELP_REQUESTED" != "Y" ]; then
-  MN_EXISTING_ROLE=""
-  if [ -f "$MN_HOME/install_metadata.json" ]; then
-    MN_EXISTING_ROLE="$(sed -n 's/.*"install_role"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$MN_HOME/install_metadata.json" | head -n 1)"
-    MN_EXISTING_ROLE="${MN_EXISTING_ROLE:-full}"
-  elif [ -e "$MN_HOME/docker-compose.yml" ] || [ -e "$MN_HOME/docker-compose.env" ]; then
-    MN_EXISTING_ROLE="full"
-  fi
-  if [ -n "$MN_EXISTING_ROLE" ] && [ "$MN_EXISTING_ROLE" != "$MN_INSTALL_ROLE" ]; then
-    printf 'error: MN_HOME contains a %s installation. Use its existing role flag to reinstall. Choose an empty directory for MN_HOME to install %s mode.\n' "$MN_EXISTING_ROLE" "$MN_INSTALL_ROLE" >&3
-    exit 1
-  fi
-fi
-
-# Preserve the last configured identity before any mode rewrites Compose env.
-# The CLI validates it against its persistent record and running Core before start.
-if [ "$MN_INSTALL_RESET" != "Y" ] && [ -z "${MN_NODE_NAME:-}" ] && [ -f "${MN_HOME}/docker-compose.env" ]; then
-  MN_NODE_NAME="$(sed -n 's/^MN_NODE_NAME=//p' "${MN_HOME}/docker-compose.env" | head -n 1)"
-  if [ "$MN_NODE_NAME" = "nonode@nohost" ]; then MN_NODE_NAME=""; fi
-  export MN_NODE_NAME
-fi
 
 function mn_script_dir() {
   if [ -n "${MN_INSTALL_STREAM_NAME:-}" ]; then
@@ -1821,58 +1835,8 @@ function mn_script_dir() {
   esac
 }
 
-# Building Membrane is installation-only and requires the explicit CLI flag.
-# Non-local modes clear the flag before reaching this shared preparation path.
-function mn_validate_membrane_build() {
-  [ "$MN_BUILD_MEMBRANE" = "Y" ] || return 0
-  local argument source_dir
-  for argument in ${MN_INSTALL_ARGS[@]+"${MN_INSTALL_ARGS[@]}"}; do
-    if [ "$argument" = "--no-context-engine" ]; then
-      printf 'error: --build-membrane conflicts with --no-context-engine.\n' >&3
-      return 1
-    fi
-  done
-  source_dir="${MN_MEMBRANE_DIR:-$(mn_script_dir)/../Membrane}"
-  if [ ! -f "$source_dir/Dockerfile" ] || [ ! -f "$source_dir/mn-context-engine/Cargo.toml" ]; then
-    printf 'error: --build-membrane requires a local Membrane checkout containing Dockerfile and mn-context-engine/Cargo.toml: %s\n' "$source_dir" >&3
-    printf 'Set MN_MEMBRANE_DIR to the local source directory.\n' >&3
-    return 1
-  fi
-  MN_BUILD_MEMBRANE_DIR="$(cd "$source_dir" && pwd)"
-}
-
-function mn_selected_membrane_image() {
-  if [ "$MN_BUILD_MEMBRANE" = "Y" ]; then
-    printf '%s' 'mirror-neuron-memory-engine:local'
-  else
-    printf '%s' "$1"
-  fi
-}
-
-function mn_selected_membrane_source_mode() {
-  if [ "$MN_BUILD_MEMBRANE" = "Y" ]; then
-    printf '%s' source
-  else
-    printf '%s' image
-  fi
-}
-
 function mn_prepare_membrane_image() {
-  if [ "$MN_BUILD_MEMBRANE" != "Y" ]; then
-    pull_context_engine_image
-    return
-  fi
-  [ "$MN_MEMBRANE_BUILD_PREPARED" != "Y" ] || return 0
-  # Recheck before Docker is invoked; no fallback to an older image on failure.
-  mn_validate_membrane_build || return 1
-  print_step "Building Membrane Docker image from local source"
-  if ! mn_run_logged "Membrane image build" docker build --target runtime \
-    --file "$MN_BUILD_MEMBRANE_DIR/Dockerfile" \
-    --tag "$(mn_selected_membrane_image '')" "$MN_BUILD_MEMBRANE_DIR"; then
-    print_error "Membrane image build failed. The GAR image was not used as a fallback."
-    return 1
-  fi
-  MN_MEMBRANE_BUILD_PREPARED="Y"
+  pull_context_engine_image
 }
 
 function mn_reset_error() {
@@ -1937,7 +1901,8 @@ function mn_reset_resolve_home_or_exit() {
   if [ -d "$script_dir" ]; then
     script_dir="$(cd "$script_dir" && pwd -P)"
     workspace_dir="$(dirname "$script_dir")"
-    if [ "$resolved_home" = "$script_dir" ] || [ "$resolved_home" = "$workspace_dir" ]; then
+    if [ "$resolved_home" = "$script_dir" ] || [ "$resolved_home" = "$workspace_dir" ] ||
+      [ "$resolved_home" = "$workspace_dir/mn-client-support" ]; then
       mn_reset_error "Refusing to reset a MirrorNeuron source directory: ${resolved_home}"
       exit 1
     fi
@@ -1979,27 +1944,27 @@ function mn_reset_capture_cleanup_images() {
     mirror-neuron-context-engine-model \
     mirror-neuron-context-engine \
     mirror-neuron-native-sdk-grpc; do
-    image="$(docker container inspect --format '{{.Config.Image}}' "$container_name" 2>/dev/null || true)"
+    image="$(podman container inspect --format '{{.Config.Image}}' "$container_name" 2>/dev/null || true)"
     mn_reset_add_cleanup_image "$image"
   done
 
   while IFS= read -r resource_id; do
     [ -n "$resource_id" ] || continue
-    image="$(docker container inspect --format '{{.Config.Image}}' "$resource_id" 2>/dev/null || true)"
+    image="$(podman container inspect --format '{{.Config.Image}}' "$resource_id" 2>/dev/null || true)"
     mn_reset_add_cleanup_image "$image"
-  done < <(docker ps -aq --filter "label=com.docker.compose.project=${project_name}" 2>/dev/null || true)
+  done < <(podman ps -aq --filter "label=com.docker.compose.project=${project_name}" 2>/dev/null || true)
 
   # A prior reset may already have removed the containers while leaving
-  # Docker-owned bind-mount files behind. Redis is part of the managed
+  # container-owned bind-mount files behind. Redis is part of the managed
   # runtime, and its locally cached image provides a small POSIX shell.
   redis_image="$(mn_read_env_value "$compose_env_file" "MN_REDIS_IMAGE")"
   redis_image="${redis_image:-$MN_DEFAULT_REDIS_IMAGE}"
-  if docker image inspect "$redis_image" >/dev/null 2>&1; then
+  if podman image inspect "$redis_image" >/dev/null 2>&1; then
     mn_reset_add_cleanup_image "$redis_image"
   fi
 }
 
-function mn_reset_remove_docker_owned_files() {
+function mn_reset_remove_container_owned_files() {
   local cleanup_image
   local cleanup_command='rm -rf /mnt/mn-reset/* /mnt/mn-reset/.[!.]* /mnt/mn-reset/..?*'
 
@@ -2008,7 +1973,7 @@ function mn_reset_remove_docker_owned_files() {
   # parent or HOME, and use an image already available on the host.
   for cleanup_image in "${MN_RESET_CLEANUP_IMAGES[@]:-}"; do
     [ -n "$cleanup_image" ] || continue
-    if docker run --rm --user 0:0 \
+    if mn_anonymous_podman run --pull=never --rm --user 0:0 \
       --volume "$MN_RESET_HOME:/mnt/mn-reset:rw" \
       --entrypoint /bin/sh \
       "$cleanup_image" -ec "$cleanup_command" >/dev/null 2>&1; then
@@ -2025,7 +1990,7 @@ function mn_reset_confirm_or_exit() {
   if [ -n "${VENV_DIR:-}" ]; then
     mn_reset_warning "The MirrorNeuron Python virtual environment at ${VENV_DIR} will also be removed."
   fi
-  mn_reset_warning "MirrorNeuron Docker containers and volumes will be removed, including all Redis data."
+  mn_reset_warning "MirrorNeuron Podman containers and volumes will be removed, including all Redis data."
   mn_reset_warning "This cannot be undone, and --yes does not bypass this confirmation."
   printf 'Type YES to reset MirrorNeuron and continue with a fresh install: ' >&3
 
@@ -2044,7 +2009,7 @@ function mn_reset_confirm_or_exit() {
   fi
 }
 
-function mn_reset_docker_state_or_exit() {
+function mn_reset_podman_state_or_exit() {
   local compose_file="${MN_RESET_HOME}/docker-compose.yml"
   local compose_env_file="${MN_RESET_HOME}/docker-compose.env"
   local project_name=""
@@ -2054,13 +2019,13 @@ function mn_reset_docker_state_or_exit() {
   local redis_cli_script
   local -a compose_args=()
 
-  if ! command -v docker >/dev/null 2>&1; then
-    mn_reset_error "docker is required to clear Redis and MirrorNeuron runtime volumes."
+  if ! command -v podman >/dev/null 2>&1; then
+    mn_reset_error "podman is required to clear Redis and MirrorNeuron runtime volumes."
     exit 1
   fi
-  if ! docker info >/dev/null 2>&1; then
-    mn_reset_error "Docker is not running; reset stopped before deleting ${MN_RESET_HOME}."
-    printf 'Next: start Docker, then rerun install.sh --reset.\n' >&3
+  if ! podman info >/dev/null 2>&1; then
+    mn_reset_error "Podman is not running; reset stopped before deleting ${MN_RESET_HOME}."
+    printf 'Next: start Podman, then rerun install.sh --reset.\n' >&3
     exit 1
   fi
 
@@ -2083,40 +2048,33 @@ else
   redis-cli FLUSHALL
   redis-cli MEMORY PURGE >/dev/null 2>&1 || true
 fi'
-  if docker ps --format '{{.Names}}' 2>/dev/null | grep -Fxq "$redis_container"; then
-    if docker exec -i "$redis_container" sh -c "$redis_cli_script" >/dev/null 2>&1; then
+  if podman ps --format '{{.Names}}' 2>/dev/null | grep -Fx "$redis_container" >/dev/null; then
+    if podman exec -i "$redis_container" sh -c "$redis_cli_script" >/dev/null 2>&1; then
       printf '✓ Cleared all Redis databases.\n' >&3
     else
-      mn_reset_warning "Redis FLUSHALL failed; removing its persistent Docker volume instead."
+      mn_reset_warning "Redis FLUSHALL failed; removing its persistent Podman volume instead."
     fi
   fi
 
   if [ -f "$compose_file" ]; then
-    if docker compose version >/dev/null 2>&1; then
-      compose_args=(--project-name "$project_name" -f "$compose_file")
+    local python="$MN_RESET_HOME/venv/bin/python"
+    if [ -x "$python" ]; then
       if [ -f "$compose_env_file" ]; then
-        compose_args=(--env-file "$compose_env_file" "${compose_args[@]}")
+        compose_args+=(--env-file "$compose_env_file")
       fi
-      if ! docker compose "${compose_args[@]}" down --remove-orphans --volumes >/dev/null 2>&1; then
-        mn_reset_warning "Docker Compose teardown was incomplete; cleaning owned resources by project label."
-      fi
-    elif command -v docker-compose >/dev/null 2>&1; then
-      compose_args=(--project-name "$project_name" -f "$compose_file")
-      if [ -f "$compose_env_file" ]; then
-        compose_args=(--env-file "$compose_env_file" "${compose_args[@]}")
-      fi
-      if ! docker-compose "${compose_args[@]}" down --remove-orphans --volumes >/dev/null 2>&1; then
-        mn_reset_warning "Docker Compose teardown was incomplete; cleaning owned resources by project label."
+      compose_args+=(-p "$project_name" -f "$compose_file")
+      if ! "$python" -m mn_sdk.containers.podman_compose "${compose_args[@]}" down --remove-orphans --volumes >/dev/null 2>&1; then
+        mn_reset_warning "Compose teardown was incomplete; cleaning owned resources by project label."
       fi
     fi
   fi
 
   while IFS= read -r resource_id; do
     [ -n "$resource_id" ] || continue
-    if ! docker rm -f "$resource_id" >/dev/null 2>&1; then
+    if ! podman rm -f "$resource_id" >/dev/null 2>&1; then
       cleanup_failed="Y"
     fi
-  done < <(docker ps -aq --filter "label=com.docker.compose.project=${project_name}" 2>/dev/null || true)
+  done < <(podman ps -aq --filter "label=com.docker.compose.project=${project_name}" 2>/dev/null || true)
 
   for container_name in \
     mirror-neuron-core \
@@ -2128,8 +2086,8 @@ fi'
     mirror-neuron-native-sdk-grpc \
     mn-litellm-proxy \
     openshell-cluster-openshell; do
-    if docker container inspect "$container_name" >/dev/null 2>&1; then
-      if ! docker rm -f "$container_name" >/dev/null 2>&1; then
+    if podman container inspect "$container_name" >/dev/null 2>&1; then
+      if ! podman rm -f "$container_name" >/dev/null 2>&1; then
         cleanup_failed="Y"
       fi
     fi
@@ -2137,24 +2095,24 @@ fi'
 
   while IFS= read -r resource_id; do
     [ -n "$resource_id" ] || continue
-    if ! docker volume rm -f "$resource_id" >/dev/null 2>&1; then
+    if ! podman volume rm -f "$resource_id" >/dev/null 2>&1; then
       cleanup_failed="Y"
     fi
-  done < <(docker volume ls -q --filter "label=com.docker.compose.project=${project_name}" 2>/dev/null || true)
+  done < <(podman volume ls -q --filter "label=com.docker.compose.project=${project_name}" 2>/dev/null || true)
 
   redis_volume="${project_name}_redis-data"
-  if docker volume inspect "$redis_volume" >/dev/null 2>&1; then
-    if ! docker volume rm -f "$redis_volume" >/dev/null 2>&1; then
+  if podman volume inspect "$redis_volume" >/dev/null 2>&1; then
+    if ! podman volume rm -f "$redis_volume" >/dev/null 2>&1; then
       cleanup_failed="Y"
     fi
   fi
 
   if [ "$cleanup_failed" = "Y" ]; then
-    mn_reset_error "Could not remove all MirrorNeuron Docker containers or volumes."
+    mn_reset_error "Could not remove all MirrorNeuron Podman containers or volumes."
     mn_reset_error "Reset stopped before deleting ${MN_RESET_HOME}."
     exit 1
   fi
-  printf '✓ Removed MirrorNeuron Docker runtime and persistent Redis data.\n' >&3
+  printf '✓ Removed MirrorNeuron Podman runtime and persistent Redis data.\n' >&3
 }
 
 function mn_reset_release_lock() {
@@ -2187,7 +2145,8 @@ function mn_reset_acquire_lock_directory() {
       ;;
     esac
     current_started="$(LC_ALL=C ps -p "$owner_pid" -o lstart= 2>/dev/null || true)"
-    if [ -n "$current_started" ] && [ "$current_started" = "$owner_started" ]; then
+    if { [ -n "$current_started" ] && [ "$current_started" = "$owner_started" ]; } ||
+      { [ -z "$current_started" ] && kill -0 "$owner_pid" 2>/dev/null; }; then
       mn_reset_error "Another runtime start, install, or reset is in progress."
       exit 1
     fi
@@ -2196,7 +2155,7 @@ function mn_reset_acquire_lock_directory() {
     mkdir "$lock_directory" || exit 1
   fi
   chmod 700 "$lock_directory"
-  printf '%s|%s\n' "$$" "$(LC_ALL=C ps -p "$$" -o lstart=)" >"$lock_directory/owner"
+  printf '%s|%s\n' "$$" "$(LC_ALL=C ps -p "$$" -o lstart= 2>/dev/null || true)" >"$lock_directory/owner"
 }
 
 function mn_reset_acquire_lock() {
@@ -2225,10 +2184,10 @@ from pathlib import Path
 import subprocess
 import sys
 
-result = subprocess.run(["docker", "container", "inspect", "--format", "{{json .Mounts}}", "mirror-neuron-core"],
+result = subprocess.run(["podman", "container", "inspect", "--format", "{{json .Mounts}}", "mirror-neuron-core"],
                         capture_output=True, text=True, timeout=10)
 if result.returncode:
-    existing = subprocess.run(["docker", "ps", "-aq", "--filter", "name=^mirror-neuron-core$"],
+    existing = subprocess.run(["podman", "ps", "-aq", "--filter", "name=^mirror-neuron-core$"],
                               check=True, capture_output=True, text=True, timeout=10)
     if existing.stdout.strip():
         raise SystemExit("Could not verify the existing Core container; reset stopped.")
@@ -2284,7 +2243,7 @@ for pattern in ("pids/*.pid", "runs/*/event_relay.json", "runs/*/pre_launch_proc
         except (OSError, ValueError, TypeError):
             continue
 
-modules = ("mn_sdk.blueprint_support.event_relay", "mn_sdk_rag.shared_service",
+modules = ("mn_sdk.blueprint_support.event_relay", "mn_sdk.rag.shared_service", "mn_sdk_rag.shared_service",
            "mn_runtime.host.watchdog", "mn_runtime.host.model_sync_monitor",
            "mn_runtime.host.storage_sync_monitor", "mn_runtime.native_service",
            # Same-home cleanup must also recognize pre-split installed services.
@@ -2354,10 +2313,10 @@ MN_RESET_PROCESSES
   fi
 }
 
-function mn_reset_additional_docker_state_or_exit() {
+function mn_reset_additional_podman_state_or_exit() {
   local reset_python
   reset_python="$(command -v python3 || command -v python)"
-  if ! "$reset_python" - "$MN_RESET_HOME" <<'MN_RESET_DOCKER_OWNERS'; then
+  if ! "$reset_python" - "$MN_RESET_HOME" <<'MN_RESET_PODMAN_OWNERS'; then
 import hashlib
 import json
 from pathlib import Path
@@ -2366,8 +2325,8 @@ import sys
 
 home = Path(sys.argv[1]).resolve()
 
-def docker(*args):
-    return subprocess.run(["docker", *args], check=True, capture_output=True, text=True, timeout=60).stdout.strip()
+def podman(*args):
+    return subprocess.run(["podman", *args], check=True, capture_output=True, text=True, timeout=60).stdout.strip()
 
 # Worker Compose uses a separate project. Bind mounts establish installation
 # ownership even when its ledger was lost; a shared project label alone cannot.
@@ -2377,34 +2336,41 @@ if env.exists():
     for line in env.read_text().splitlines():
         if line.startswith("MN_DOCKER_WORKER_COMPOSE_PROJECT="):
             project = line.split("=", 1)[1]
-for container in docker("ps", "-aq", "--filter", f"label=com.docker.compose.project={project}").splitlines():
-    mounts = json.loads(docker("inspect", "--format", "{{json .Mounts}}", container))
+for container in podman("ps", "-aq", "--filter", f"label=com.docker.compose.project={project}").splitlines():
+    mounts = json.loads(podman("inspect", "--format", "{{json .Mounts}}", container))
     if any(str(mount.get("Source", "")) == str(home) or
            str(mount.get("Source", "")).startswith(str(home) + "/") for mount in mounts):
-        docker("rm", "-f", container)
+        podman("rm", "-f", container)
 
-# Docker-backed models own labeled cache volumes outside MN_HOME. Only remove
+# Clean also interrupted pulls that had not yet published a registry record.
+home_filter = f"label=io.mirrorneuron.model.home={home}"
+for container in podman("ps", "-aq", "--filter", home_filter).splitlines():
+    podman("rm", "-f", container)
+for volume in podman("volume", "ls", "-q", "--filter", home_filter).splitlines():
+    podman("volume", "rm", volume)
+
+# Podman models own labeled cache volumes outside MN_HOME. Only remove
 # the exact model identities recorded by this installation, never shared images.
 registry = home / "models/registry.json"
 if registry.exists():
     models = json.loads(registry.read_text()).get("models", {})
     for model_id, model in models.items():
-        if not isinstance(model, dict) or model.get("kind") != "docker":
+        if not isinstance(model, dict) or model.get("kind") not in {"docker", "dmr", "llama_cpp"}:
             continue
         digest = hashlib.sha256(model_id.encode()).hexdigest()[:20]
         container = f"mn-model-{digest}"
         volume = container + "-cache"
         for kind, name in (("container", container), ("volume", volume)):
-            found = subprocess.run(["docker", kind, "inspect", "--format", "{{json .Config.Labels}}" if kind == "container" else "{{json .Labels}}", name],
+            found = subprocess.run(["podman", kind, "inspect", "--format", "{{json .Config.Labels}}" if kind == "container" else "{{json .Labels}}", name],
                                    capture_output=True, text=True, timeout=10)
             if found.returncode:
                 continue
             labels = json.loads(found.stdout)
             if not isinstance(labels, dict) or labels.get("io.mirrorneuron.model.id") != model_id:
                 raise SystemExit("Model resource ownership could not be verified; reset stopped.")
-            docker("rm", "-f", name) if kind == "container" else docker("volume", "rm", name)
-MN_RESET_DOCKER_OWNERS
-    mn_reset_error "Additional runtime Docker resources could not be cleared; data was preserved."
+            podman("rm", "-f", name) if kind == "container" else podman("volume", "rm", name)
+MN_RESET_PODMAN_OWNERS
+    mn_reset_error "Additional runtime Podman resources could not be cleared; data was preserved."
     exit 1
   fi
 }
@@ -2414,19 +2380,22 @@ function mn_reset_install_state() {
 
   mn_reset_resolve_home_or_exit
   mn_reset_confirm_or_exit
-  if ! command -v docker >/dev/null 2>&1; then
-    mn_reset_error "docker is required to clear Redis and MirrorNeuron runtime volumes."
-    exit 1
-  fi
-  if ! docker info >/dev/null 2>&1; then
-    mn_reset_error "Docker is not running; reset stopped before host cleanup."
-    exit 1
-  fi
+  printf '==> Checking reset prerequisites\n' >&3
   mn_reset_acquire_lock
+  mn_preflight_reset || exit 1
+  printf '==> Checking Podman before reset (connection checks: up to 5s each)\n' >&3
+  if ! mn_ensure_podman_for_install; then
+    mn_reset_error "Podman setup failed. Reset stopped before host cleanup."
+    exit 1
+  fi
+  printf '==> Verifying the existing runtime before cleanup\n' >&3
   mn_reset_verify_container_home_or_exit
+  if compgen -G "$MN_RESET_HOME/models/llama.cpp/*/server.json" >/dev/null && [ -x "$MN_RESET_HOME/venv/bin/python" ]; then
+    MN_HOME="$MN_RESET_HOME" "$MN_RESET_HOME/venv/bin/python" -m mn_sdk.models.native_llama stop-all || exit 1
+  fi
   mn_reset_host_processes_or_exit
-  mn_reset_docker_state_or_exit
-  mn_reset_additional_docker_state_or_exit
+  mn_reset_additional_podman_state_or_exit
+  mn_reset_podman_state_or_exit
   # An inherited environment from a previous sourced installation must not
   # restore its credentials, identity, endpoints, or old storage roots.
   unset MN_NODE_NAME MN_CLUSTER_NODES MN_GRPC_AUTH_TOKEN MN_GRPC_ADMIN_TOKEN
@@ -2443,19 +2412,19 @@ function mn_reset_install_state() {
   printf '==> Recreating MirrorNeuron runtime data directory\n' >&3
   if [ -d "$MN_RESET_HOME" ]; then
     chmod -R u+rwX "$MN_RESET_HOME" 2>/dev/null || true
-    # Docker can remove entries the host user cannot delete from the bind mount.
+    # Podman can remove entries the host user cannot delete from the bind mount.
     if ! host_remove_error="$(rm -rf "$MN_RESET_HOME" 2>&1)"; then
-      print_detail "Removing the remaining runtime files through Docker."
-      if ! mn_reset_remove_docker_owned_files; then
+      print_detail "Removing the remaining runtime files through Podman."
+      if ! mn_reset_remove_container_owned_files; then
         if [ -n "$host_remove_error" ]; then
           printf '%s\n' "$host_remove_error" >&2
         fi
         mn_reset_error "Could not remove MirrorNeuron runtime data: ${MN_RESET_HOME}"
-        mn_reset_error "Docker could not clean the remaining runtime files. Verify Docker access, then repair ownership and rerun --reset."
+        mn_reset_error "Podman could not clean the remaining runtime files. Verify Podman access, then repair ownership and rerun --reset."
         exit 1
       fi
       if ! rm -rf "$MN_RESET_HOME"; then
-        mn_reset_error "Could not remove MirrorNeuron runtime data after Docker cleanup: ${MN_RESET_HOME}"
+        mn_reset_error "Could not remove MirrorNeuron runtime data after Podman cleanup: ${MN_RESET_HOME}"
         exit 1
       fi
     fi
@@ -2523,9 +2492,9 @@ function mn_ensure_runtime_compose_template_file() {
 
   support_asset_path="$(mn_install_support_asset_path "docker-compose.yml")"
   RUNTIME_COMPOSE_TEMPLATE="${TMPDIR:-/tmp}/mirror_neuron_install/docker-compose.yml"
-  mn_download_public_repo_asset "$support_asset_path" "$RUNTIME_COMPOSE_TEMPLATE" "MirrorNeuron runtime Docker Compose template"
+  mn_download_public_repo_asset "$support_asset_path" "$RUNTIME_COMPOSE_TEMPLATE" "MirrorNeuron runtime Compose template"
   if ! mn_runtime_compose_template_is_valid "$RUNTIME_COMPOSE_TEMPLATE"; then
-    print_error "Downloaded MirrorNeuron runtime Docker Compose template is invalid: $RUNTIME_COMPOSE_TEMPLATE"
+    print_error "Downloaded MirrorNeuron runtime Compose template is invalid: $RUNTIME_COMPOSE_TEMPLATE"
     exit 1
   fi
 }
@@ -2539,40 +2508,23 @@ function mn_write_runtime_compose_file() {
   rm -f "$(dirname "$target")/docker-compose.models.yml"
 }
 
-function mn_remove_dockerfile_frontend_directive() {
-  local dockerfile="$1"
-  local first_line tmp_file
-
-  [ -f "$dockerfile" ] || return 0
-  IFS= read -r first_line <"$dockerfile" || return 0
-  case "$first_line" in
-  "# syntax=docker/dockerfile:"* | "# syntax = docker/dockerfile:"*) ;;
-  *) return 0 ;;
-  esac
-
-  tmp_file="$(mktemp "${TMPDIR:-/tmp}/mn-dockerfile.XXXXXX")"
-  tail -n +2 "$dockerfile" >"$tmp_file"
-  cat "$tmp_file" >"$dockerfile"
-  rm -f "$tmp_file"
-}
-
 function mn_stop_runtime_containers_for_reinstall() {
   local container_ids container_id kind resource_kind
   local runtime_ids=()
 
-  if ! command -v docker >/dev/null 2>&1; then
+  if ! command -v podman >/dev/null 2>&1; then
     return 0
   fi
 
-  container_ids="$(docker ps -aq --filter "label=com.docker.compose.project=mirror-neuron" 2>/dev/null || true)"
+  container_ids="$(podman ps -aq --filter "label=com.docker.compose.project=mirror-neuron" 2>/dev/null || true)"
   if [ -z "$container_ids" ]; then
     return 0
   fi
 
   while IFS= read -r container_id; do
     [ -n "$container_id" ] || continue
-    kind="$(docker inspect -f '{{ index .Config.Labels "mirror-neuron.kind" }}' "$container_id" 2>/dev/null || true)"
-    resource_kind="$(docker inspect -f '{{ index .Config.Labels "mirror-neuron.resource-kind" }}' "$container_id" 2>/dev/null || true)"
+    kind="$(podman inspect -f '{{ index .Config.Labels "mirror-neuron.kind" }}' "$container_id" 2>/dev/null || true)"
+    resource_kind="$(podman inspect -f '{{ index .Config.Labels "mirror-neuron.resource-kind" }}' "$container_id" 2>/dev/null || true)"
     if [ "$kind" = "docker_worker" ] || [ "$resource_kind" = "docker-worker" ]; then
       print_detail "Preserving job-owned DockerWorker container ${container_id} during reinstall."
       continue
@@ -2585,9 +2537,9 @@ function mn_stop_runtime_containers_for_reinstall() {
   fi
 
   print_step "Stopping existing MirrorNeuron runtime"
-  if ! docker rm -f "${runtime_ids[@]}" >/dev/null 2>&1; then
+  if ! podman rm -f "${runtime_ids[@]}" >/dev/null 2>&1; then
     print_error "Could not stop existing MirrorNeuron runtime containers."
-    print_error "Stop them with: docker rm -f ${runtime_ids[*]}"
+    print_error "Stop them with: podman rm -f ${runtime_ids[*]}"
     exit 1
   fi
 }
@@ -2626,9 +2578,9 @@ function mn_remove_path_or_exit() {
   fi
 
   print_error "Could not remove ${description}: ${path}"
-  print_error "The path may still be mounted by Docker or owned by another user."
+  print_error "The path may still be mounted by Podman or owned by another user."
   print_error "Stop MirrorNeuron containers, repair ownership, and rerun the installer:"
-  print_error "  docker rm -f \$(docker ps -aq --filter label=com.docker.compose.project=mirror-neuron)"
+  print_error "  podman rm -f \$(podman ps -aq --filter label=com.docker.compose.project=mirror-neuron)"
   print_error "  sudo chown -R $(id -u):$(id -g) \"${path}\""
   exit 1
 }
@@ -2636,17 +2588,15 @@ function mn_remove_path_or_exit() {
 function mn_remove_existing_install_paths() {
   mn_reconcile_native_resources_before_reinstall
   mn_stop_runtime_containers_for_reinstall
-  # Durable state stays in place, including Docker-owned/read-only directories.
+  # Durable state and the newly installed client commands stay in place.
   mn_remove_path_or_exit "$VENV_DIR" "MirrorNeuron Python virtual environment"
-  mn_remove_path_or_exit "$BIN_DIR/mn" "MirrorNeuron CLI executable"
-  mn_remove_path_or_exit "$BIN_DIR/mn-api" "MirrorNeuron API executable"
+  if [ "$INSTALL_CLI" != "Y" ]; then mn_remove_path_or_exit "$BIN_DIR/mn" "MirrorNeuron CLI executable"; fi
+  if [ "$INSTALL_API" != "Y" ]; then mn_remove_path_or_exit "$BIN_DIR/mn-api" "MirrorNeuron API executable"; fi
 }
 
 function mn_python_package_index_is_valid() {
   local index_file="$1"
-  [ -f "$index_file" ] &&
-    grep -q 'name = "mirrorneuron-python-sdk"' "$index_file" &&
-    grep -q 'installer_groups = \["sdk"\]' "$index_file"
+  [ -f "$index_file" ] && grep -q '^\[\[packages\]\]' "$index_file"
 }
 
 function mn_ensure_python_package_index_file() {
@@ -2670,80 +2620,31 @@ function mn_ensure_python_package_index_file() {
   fi
 }
 
-# Component rows are shared by local and GitHub source installs. Binary mode
-# uses the same sdk installer group for versioned wheel requirements.
-function mn_sdk_component_rows() {
-  local PACKAGE_INDEX_FILE="${MN_PACKAGE_INDEX_FILE:-${PACKAGE_INDEX_FILE:-$(mn_script_dir)/package-index/python-packages.toml}}"
-  mn_ensure_python_package_index_file
-  "$MN_PYTHON_BIN" - "$PACKAGE_INDEX_FILE" <<'PYCODE'
-import sys, tomllib
-from pathlib import Path
-packages = tomllib.loads(Path(sys.argv[1]).read_text())["packages"]
-for package in packages:
-    name = package["name"]
-    if "sdk" not in package.get("installer_groups", []):
-        continue
-    path = package["path"]
-    # Component names need not share a prefix (for example mn-blueprint-blocks).
-    if path == "mn-python-sdk":
-        continue
-    if not path.startswith("mn-python-sdk/packages/") or ".." in Path(path).parts:
-        raise SystemExit(f"Invalid SDK component source path: {path}")
-    extras = package.get("default_extras") or []
-    suffix = "[" + ",".join(extras) + "]" if extras else ""
-    print(f"{name}\t{path}\t{suffix}")
-PYCODE
+# Persist node policy and endpoints. The owner starts a gateway on first use.
+function mn_openshell_plugin_env() {
+  local endpoint="${OPENSHELL_GATEWAY_ENDPOINT:-}"
+  local config_dir="${OPENSHELL_CONTAINER_CONFIG_DIR:-${OPENSHELL_CONFIG_DIR:-}}"
+  if [ -z "$config_dir" ] && [ -n "${OPENSHELL_GATEWAY:-}" ]; then
+    config_dir="$HOME/.config/openshell"
+  fi
+  if [ -z "$endpoint" ] && [ -z "${OPENSHELL_GATEWAY:-}" ]; then
+    endpoint="http://openshell:${OPENSHELL_GATEWAY_PORT:-58080}"
+  fi
+  cat <<EOF
+MN_HOST_OPENSHELL_CONFIG_DIR=${config_dir:-${INSTALL_DIR}/.config/openshell-mirror-neuron}
+OPENSHELL_GATEWAY_PORT=${OPENSHELL_GATEWAY_PORT:-58080}
+MN_OPENSHELL_MODE=${MN_OPENSHELL_MODE}
+OPENSHELL_GATEWAY=${OPENSHELL_GATEWAY:-}
+OPENSHELL_GATEWAY_ENDPOINT=${OPENSHELL_GATEWAY_ENDPOINT:-}
+MN_CORE_OPENSHELL_GATEWAY_ENDPOINT=${endpoint}
+OPENSHELL_GATEWAY_BIND_HOST=${OPENSHELL_GATEWAY_BIND_HOST:-127.0.0.1}
+OPENSHELL_SANDBOX_IMAGE=${OPENSHELL_SANDBOX_IMAGE:-${MN_DEFAULT_OPENSHELL_SANDBOX_IMAGE:-}}
+OPENSHELL_SUPERVISOR_IMAGE=${OPENSHELL_SUPERVISOR_IMAGE:-${MN_DEFAULT_OPENSHELL_SUPERVISOR_IMAGE:-}}
+OPENSHELL_GATEWAY_USER=${OPENSHELL_GATEWAY_USER}
+OPENSHELL_GATEWAY_DOCKER_GROUP=${OPENSHELL_GATEWAY_DOCKER_GROUP}
+OPENSHELL_GATEWAY_IMAGE=${OPENSHELL_GATEWAY_IMAGE:-$MN_DEFAULT_OPENSHELL_GATEWAY_IMAGE}
+EOF
 }
-
-# Shared by all install modes. Generate inside the container, then copy out:
-# Docker Desktop may still hold an obsolete host mount after MN_HOME is reset.
-function generate_openshell_jwt_keys() (
-  set -euo pipefail
-  local jwt_dir="$1"
-  local gateway_image="${OPENSHELL_GATEWAY_IMAGE:-$MN_DEFAULT_OPENSHELL_GATEWAY_IMAGE}"
-  local bootstrap_dir="" container_id="" name
-
-  # Invoked by the EXIT trap in this subshell.
-  # shellcheck disable=SC2329
-  cleanup_openshell_jwt_bootstrap() {
-    if [ -n "$container_id" ]; then
-      docker rm -f "$container_id" >/dev/null 2>&1 || true
-    fi
-    if [ -n "$bootstrap_dir" ]; then
-      rm -rf "$bootstrap_dir"
-    fi
-  }
-  trap cleanup_openshell_jwt_bootstrap EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-
-  bootstrap_dir="$(mktemp -d "${jwt_dir}/.jwt-bootstrap.XXXXXX")"
-  if ! container_id="$(docker create \
-    --user "$OPENSHELL_GATEWAY_USER" \
-    --env HOME=/tmp/openshell-bootstrap \
-    "$gateway_image" generate-certs \
-    --output-dir /tmp/openshell-bootstrap/output \
-    --server-san host.openshell.internal)"; then
-    print_error "Failed to create OpenShell certificate bootstrap container with ${gateway_image}."
-    return 1
-  fi
-  if ! docker start --attach "$container_id" >/dev/null; then
-    print_error "Failed to generate OpenShell sandbox JWT keys with ${gateway_image}."
-    return 1
-  fi
-  mn_run_logged "OpenShell JWT key copy" docker cp "${container_id}:/tmp/openshell-bootstrap/output/jwt/." "$bootstrap_dir" || return 1
-  for name in signing.pem public.pem kid; do
-    if [ ! -s "${bootstrap_dir}/${name}" ]; then
-      print_error "OpenShell certificate bootstrap did not create jwt/${name}."
-      return 1
-    fi
-  done
-  chmod 600 "${bootstrap_dir}/signing.pem"
-  chmod 644 "${bootstrap_dir}/public.pem" "${bootstrap_dir}/kid"
-  for name in signing.pem public.pem kid; do
-    mv "${bootstrap_dir}/${name}" "${jwt_dir}/${name}"
-  done
-)
 
 # A PATH entry can belong to the runtime venv being replaced. Resolve its base
 # interpreter and symlinks while it still exists; never build from a moved venv.
@@ -2756,14 +2657,306 @@ if not os.path.isabs(base) or not os.access(base, os.X_OK) or os.path.commonpath
 print(base)' "$VENV_DIR"
 }
 
-# Uses binary mode's Python resolver and release-index installer only. No runtime
-# discovery, Compose generation, cleanup, or service startup is reachable here.
+function mn_client_target() {
+  case "$(uname -s)/$(uname -m)" in
+  Darwin/arm64) echo aarch64-apple-darwin ;;
+  Darwin/x86_64) echo x86_64-apple-darwin ;;
+  Linux/aarch64 | Linux/arm64) echo aarch64-unknown-linux-gnu ;;
+  Linux/x86_64) echo x86_64-unknown-linux-gnu ;;
+  *)
+    print_error "No native client release for this platform. Use install_dev.sh to build it."
+    return 1
+    ;;
+  esac
+}
+
+function mn_client_asset() {
+  local command="$1" tag="$2" dest="$3" target="$4" asset="$1-$4" checksum actual
+  mn_validate_version_tag_or_exit "$tag"
+  if [ -z "${MN_CLIENT_DIST_DIR:-}" ]; then
+    # Native client assets are published only to GAR; mn_gar_generic_file verifies the checksum.
+    mn_gar_generic_file "$command" "$tag" "$asset" "$dest" || return 1
+    chmod 755 "$dest"
+    return
+  fi
+  cp "$MN_CLIENT_DIST_DIR/$asset" "$dest" && cp "$MN_CLIENT_DIST_DIR/$asset.sha256" "$dest.sha256" || return 1
+  checksum="$(awk 'NR == 1 {print $1}' "$dest.sha256")"
+  if command -v shasum >/dev/null; then actual="$(shasum -a 256 "$dest")"; else actual="$(sha256sum "$dest")"; fi
+  if ! [[ "$checksum" =~ ^[a-fA-F0-9]{64}$ ]] || [ "${actual%% *}" != "$checksum" ]; then
+    print_error "Invalid checksum for $asset."
+    return 1
+  fi
+  rm -f "$dest.sha256"
+  chmod 755 "$dest"
+}
+
+# Stock Wasmtime is the only execution engine required by a release client.
+function mn_client_engine() {
+  local stage="$1" engine platform digest archive actual version=51.0.0
+  engine="${MN_WASMTIME_BIN:-$(command -v wasmtime || true)}"
+  if [ -z "$engine" ]; then engine="$INSTALL_DIR/client-current/bin/wasmtime"; fi
+  if [ -x "$engine" ] && "$engine" --version | awk '$1 == "wasmtime" { split($2,v,"."); ok=v[1]+0 >= 51 } END{ exit !ok }'; then
+    cp "$engine" "$stage/bin/wasmtime"
+    return
+  fi
+  case "$(uname -s)/$(uname -m)" in
+  Darwin/arm64)
+    platform=aarch64-macos
+    digest=61dd882b44bcf854b301518781f407b9f6db4c6bd157a55f8f44b1f1357f93dc
+    ;;
+  Darwin/x86_64)
+    platform=x86_64-macos
+    digest=51767ef35ea3c2653205c09892f174b75e507cf8ffccfcba00ed557832f0e72d
+    ;;
+  Linux/aarch64 | Linux/arm64)
+    platform=aarch64-linux
+    digest=a263f34aefad1b24ba4d9ca635ddfea415f4acfe3f3f1bb6d4525c34fc6a7397
+    ;;
+  Linux/x86_64)
+    platform=x86_64-linux
+    digest=a18020674fac4107f329bc9ed720ea9c88e4b30a61e8a527787bcce051123d32
+    ;;
+  *)
+    print_error "Install Wasmtime for this host and rerun."
+    return 1
+    ;;
+  esac
+  archive="wasmtime-v$version-$platform"
+  curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 "https://github.com/bytecodealliance/wasmtime/releases/download/v$version/$archive.tar.xz" -o "$stage/engine.tar.xz" || return 1
+  if command -v shasum >/dev/null; then actual=$(shasum -a 256 "$stage/engine.tar.xz"); else actual=$(sha256sum "$stage/engine.tar.xz"); fi
+  if [ "${actual%% *}" != "$digest" ]; then
+    print_error "Wasmtime archive failed checksum verification."
+    return 1
+  fi
+  tar -xJf "$stage/engine.tar.xz" -C "$stage" "$archive/wasmtime" && mv "$stage/$archive/wasmtime" "$stage/bin/wasmtime"
+}
+
+function mn_client_wasm_asset() {
+  local name="$1" package="$2" version="$3" dest="$4" file url actual expected
+  local project="${MN_GAR_PROJECT:-$MN_DEFAULT_CORE_GAR_PROJECT}" region="${MN_GAR_LOCATION:-$MN_DEFAULT_CORE_GAR_LOCATION}"
+  local repo="${MN_CLIENT_GAR_REPOSITORY:-mirrorneuron-binaries}"
+  mn_validate_version_tag_or_exit "$version"
+  for file in "$name.wasm" "$name.wasm.sha256"; do
+    if [ -n "${MN_CLIENT_DIST_DIR:-}" ]; then
+      cp "$MN_CLIENT_DIST_DIR/$file" "$dest/$file" || return 1
+    else
+      url="https://artifactregistry.googleapis.com/download/v1/projects/$project/locations/$region/repositories/$repo/files/$package%3A$version%3A$file:download?alt=media"
+      curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 "$url" -o "$dest/$file" || {
+        print_error "Cannot download $package $version ($file) from GAR."
+        return 1
+      }
+    fi
+  done
+  expected=$(awk 'NR == 1 {print $1}' "$dest/$name.wasm.sha256")
+  if command -v shasum >/dev/null; then actual=$(shasum -a 256 "$dest/$name.wasm"); else actual=$(sha256sum "$dest/$name.wasm"); fi
+  if ! [[ "$expected" =~ ^[a-fA-F0-9]{64}$ ]] || [ "${actual%% *}" != "$expected" ]; then
+    print_error "Invalid checksum for $name.wasm."
+    return 1
+  fi
+  if [ "$(od -An -tx1 -N8 "$dest/$name.wasm" | tr -d ' \n')" != 0061736d0d000100 ]; then
+    print_error "$name.wasm is not a WebAssembly component."
+    return 1
+  fi
+}
+
+function mn_stage_client_commands() {
+  local stage=$1 command repo ref target tag component_tag cli_tag api_tag
+  shift
+  tag="${MN_CLIENT_VERSION:-$MN_DEFAULT_CLIENT_VERSION}"
+  if [ "$MN_INSTALL_ROLE" = client ]; then tag="${MN_CLIENT_VERSION:-${MN_INSTALL_VERSION:-$tag}}"; fi
+  component_tag="${MN_CLIENT_VERSION:-}"
+  if [ "$MN_INSTALL_ROLE" = client ]; then component_tag="${component_tag:-${MN_INSTALL_VERSION:-}}"; fi
+  cli_tag="${MN_CLI_VERSION_OVERRIDE:-${MN_CLI_VERSION:-${component_tag:-$MN_DEFAULT_CLI_VERSION}}}"
+  api_tag="${MN_API_VERSION_OVERRIDE:-${MN_API_VERSION:-${component_tag:-$MN_DEFAULT_API_VERSION}}}"
+  tag="v${tag#v}"
+  cli_tag="v${cli_tag#v}"
+  api_tag="v${api_tag#v}"
+  for command in "$@"; do
+    case "$command" in mn)
+      repo=mn-cli
+      ref="$cli_tag"
+      ;;
+    mn-web-ui-server)
+      repo=mn-api
+      ref="${MN_WEB_UI_SERVER_VERSION:-${MN_API_VERSION_OVERRIDE:-$MN_DEFAULT_WEB_UI_SERVER_VERSION}}"
+      ref="v${ref#v}"
+      ;;
+    mn-api)
+      repo=mn-api
+      ref="$api_tag"
+      ;;
+    *)
+      repo=mn-client-support
+      ref="$tag"
+      ;;
+    esac
+    if [ "$command" = mn-web-ui-server ]; then
+      target="$(mn_client_target)" || return 1
+      mn_client_asset "$command" "$ref" "$stage/bin/$command" "$target" || return 1
+    else
+      mn_client_wasm_asset "$command" "$repo" "$ref" "$stage/bin" || return 1
+    fi
+  done
+}
+
+function mn_install_wasm_clients() (
+  set -e
+  local stage gen command
+  local -a commands=(mn-client-support)
+  if [ "${INSTALL_CLI:-Y}" = Y ]; then
+    commands+=(mn)
+  fi
+  if [ "${INSTALL_API:-Y}" = Y ]; then commands+=(mn-api); fi
+  if [ "${INSTALL_WEB_UI:-N}" = Y ]; then commands+=(mn-web-ui-server); fi
+  mkdir -p "$INSTALL_DIR/bin" "$INSTALL_DIR/client-releases"
+  stage="$(mktemp -d "$INSTALL_DIR/client-releases/.stage.XXXXXXXX")"
+  trap 'rm -rf "$stage"' EXIT
+  mkdir "$stage/bin"
+  mn_client_engine "$stage" || return 1
+  mn_stage_client_commands "$stage" "${commands[@]}" || return 1
+  "$stage/bin/wasmtime" run -C cache=n "$stage/bin/mn-client-support.wasm" --print-launcher >"$stage/launcher" || return 1
+  chmod 755 "$stage/launcher"
+  for command in "${commands[@]}"; do
+    if [ "$command" != mn-web-ui-server ]; then
+      cp "$stage/launcher" "$stage/bin/$command" || return 1
+    fi
+    if ! "$stage/bin/$command" --version >/dev/null; then
+      print_error "Could not run the staged $command executable. Check the client build or release target and rerun."
+      return 1
+    fi
+  done
+  # Keep running API processes paired with their original support executable.
+  # The shared link changes only after every binary is present and executable.
+  gen="$(mktemp -d "$INSTALL_DIR/client-releases/wasm.XXXXXXXX")"
+  mv "$stage/bin" "$gen/bin"
+  ln -s "client-releases/${gen##*/}" "$stage/active"
+  # GNU and BSD mv expose different flags for replacing a directory symlink.
+  mv -fT "$stage/active" "$INSTALL_DIR/client-current" 2>/dev/null ||
+    mv -fh "$stage/active" "$INSTALL_DIR/client-current"
+  for command in "${commands[@]}"; do
+    ln -s "../client-current/bin/$command" "$stage/$command"
+    mv -f "$stage/$command" "$BIN_DIR/"
+  done
+  print_detail "Command links: $INSTALL_DIR/bin"
+)
+
+function mn_install_client_stage() {
+  [ -n "$MN_INSTALL_CLIENT_COMPONENTS" ] || return 0
+  mn_print_stage "Installing the client"
+  print_step "Installing Wasm client commands in $BIN_DIR"
+  mn_install_wasm_clients
+  if [ "$MN_INSTALL_ROLE" = client ]; then
+    "$BIN_DIR/mn-client-support" init-client
+  fi
+  mn_write_shell_environment
+  mn_print_stage_result "Client installation" "$MN_INSTALL_CLIENT_COMPONENTS ready"
+}
+
+function mn_install_web_package() {
+  [ "${INSTALL_WEB_UI:-N}" = Y ] || return 0
+  local source destination="$INSTALL_DIR/webui"
+  for source in "$@"; do
+    if [ -z "$source" ] || { [ ! -f "$source/dist/index.html" ] && [ ! -f "$source/index.html" ]; }; then
+      continue
+    fi
+    [ "${MN_WEB_UI_STAGE_ONLY:-N}" != Y ] || return 0
+    source="$(cd "$source" && pwd -P)"
+    if [ -L "$destination" ] || [ ! -e "$destination" ]; then
+      ln -sfn "$source" "$destination"
+      return
+    fi
+    if [ -f "$destination/dist/index.html" ] || [ -f "$destination/index.html" ]; then return; fi
+    if [ ! -e "$INSTALL_DIR/web-ui-source" ] || [ -L "$INSTALL_DIR/web-ui-source" ]; then
+      ln -sfn "$source" "$INSTALL_DIR/web-ui-source"
+      return
+    fi
+  done
+  local registry="${MN_WEB_UI_NPM_REGISTRY:-https://${MN_GAR_LOCATION:-$MN_DEFAULT_PYTHON_GAR_LOCATION}-npm.pkg.dev/${MN_GAR_PROJECT:-$MN_DEFAULT_CORE_GAR_PROJECT}/${MN_GAR_NPM_REPOSITORY:-$MN_DEFAULT_WEB_UI_GAR_NPM_REPOSITORY}/}"
+  local version="${MN_WEB_UI_PACKAGE_VERSION:-${MN_DEFAULT_WEB_UI_VERSION#v}}"
+  print_step "Installing the Web UI assets for the native server"
+  "${MN_WEB_UI_PYTHON:-${VENV_DIR}/bin/python}" - "$INSTALL_DIR" "$registry" "$version" "${MN_WEB_UI_STAGE_ONLY:-N}" <<'PY_WEB_DIST'
+import base64, hashlib, json, os, shutil, sys, tarfile, tempfile, urllib.request
+from pathlib import Path, PurePosixPath
+from urllib.parse import quote, urlsplit
+
+home, registry, version = Path(sys.argv[1]), sys.argv[2].rstrip("/"), sys.argv[3]
+target = home / "web-ui-assets" / version
+if not (target / "dist/index.html").is_file():
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        tmp = Path(tmp)
+        if urlsplit(registry).scheme != "https":
+            raise SystemExit("The Web UI package registry must use HTTPS.")
+        with urllib.request.urlopen(f"{registry}/mirrorneuron-web-ui/{quote(version, safe='')}", timeout=30) as response:
+            artifact = json.load(response)["dist"]
+        if urlsplit(artifact["tarball"]).scheme != "https":
+            raise SystemExit("The Web UI download must use HTTPS.")
+        with urllib.request.urlopen(artifact["tarball"], timeout=60) as response, (tmp / "package.tgz").open("wb") as out:
+            shutil.copyfileobj(response, out)
+        with (tmp / "package.tgz").open("rb") as source:
+            digest = base64.b64encode(hashlib.file_digest(source, "sha512").digest()).decode()
+        if "sha512-" + digest not in artifact["integrity"].split():
+            raise SystemExit("Invalid Web UI package checksum.")
+        with tarfile.open(tmp / "package.tgz") as archive:
+            for item in archive:
+                name = PurePosixPath(item.name)
+                if name.parts[:2] != ("package", "dist") or not item.isfile():
+                    continue
+                if ".." in name.parts:
+                    raise SystemExit("Invalid Web UI asset path.")
+                out = tmp.joinpath("site", *name.parts[1:])
+                out.parent.mkdir(parents=True, exist_ok=True)
+                with archive.extractfile(item) as source, out.open("xb") as destination:
+                    shutil.copyfileobj(source, destination)
+        if not (tmp / "site/dist/index.html").is_file():
+            raise SystemExit("Web UI package is missing dist/index.html.")
+        os.rename(tmp / "site", target)
+if sys.argv[4] == "Y":
+    raise SystemExit(0)
+for name in ("webui", "web-ui-source"):
+    link = home / name
+    if link.is_symlink() or not link.exists():
+        with tempfile.TemporaryDirectory(dir=home) as tmp:
+            stage = Path(tmp) / "active"
+            stage.symlink_to(target)
+            os.replace(stage, link)
+        break
+else:
+    raise SystemExit("Existing Web UI directories occupy both managed asset locations.")
+PY_WEB_DIST
+}
+
 function mn_install_client() {
-  local arg confirmation=""
-  for arg in ${MN_INSTALL_ARGS[@]+"${MN_INSTALL_ARGS[@]}"}; do
+  local arg confirmation="" reinstall=Y
+  while [ "$#" -gt 0 ]; do
+    arg="$1"
+    shift
     case "$arg" in
-    --web-ui | --redis | --context-engine | --openshell | --syncthing | --start | --agents | --no-cli | --no-api | --no-python-sdk | --python-components | --python-components=*)
-      print_error "${arg} conflicts with --no-runtime. Client mode installs CLI/API and their Python dependencies only."
+    --no-reinstall) reinstall=N ;;
+    --no-start | --no-web-ui | --no-redis | --no-agents | --no-context-engine | --no-openshell | --cli | --api) ;;
+    --gar-project | --gar-location | --gar-repository)
+      [ "$#" -gt 0 ] || {
+        print_error "Missing value after $arg."
+        return 1
+      }
+      case "$arg" in
+      --gar-project) MN_GAR_PROJECT=$1 ;;
+      --gar-location) MN_GAR_LOCATION=$1 ;;
+      --gar-repository) MN_CLIENT_GAR_REPOSITORY=$1 ;;
+      esac
+      shift
+      ;;
+    --cli-version | --api-version)
+      [ "$#" -gt 0 ] || {
+        print_error "Missing version after $arg."
+        return 1
+      }
+      mn_validate_version_tag_or_exit "$1"
+      if [ "$arg" = --cli-version ]; then MN_CLI_VERSION="$1"; else MN_API_VERSION="$1"; fi
+      shift
+      ;;
+    *)
+      print_error "$arg conflicts with --no-runtime. Client mode installs the Rust CLI, API and client support."
       return 1
       ;;
     esac
@@ -2771,3575 +2964,44 @@ function mn_install_client() {
   mn_reset_resolve_home_or_exit
   INSTALL_DIR="$MN_RESET_HOME"
   export MN_HOME="$INSTALL_DIR"
-  VENV_DIR="$INSTALL_DIR/venv"
   BIN_DIR="$INSTALL_DIR/bin"
-  INSTALL_METADATA_FILE="$INSTALL_DIR/install_metadata.json"
-  if [ -f "$INSTALL_DIR/docker-compose.yml" ] || [ -f "$INSTALL_DIR/docker-compose.env" ] ||
-    [ -L "$INSTALL_DIR/bin" ] ||
+  INSTALL_CLI=Y
+  INSTALL_API=Y
+  INSTALL_WEB_UI=N
+  print_header
+  mn_print_install_summary
+  mn_report_system
+  if [ -L "$BIN_DIR" ] || [ -L "$INSTALL_DIR/client-releases" ] || [ -e "$INSTALL_DIR/docker-compose.yml" ] || [ -e "$INSTALL_DIR/docker-compose.env" ] ||
     { [ -d "$INSTALL_DIR" ] && [ -n "$(find "$INSTALL_DIR" -mindepth 1 -maxdepth 1 -print -quit)" ] && ! mn_is_client_home "$INSTALL_DIR"; }; then
-    print_error "MN_HOME contains an existing installation or other files. Choose an empty directory for client mode."
+    print_error "Choose an empty directory or an existing client installation for MN_HOME."
     return 1
   fi
-  if [ "$REINSTALL" = "N" ] && mn_is_client_home "$INSTALL_DIR" && [ "$MN_INSTALL_RESET" != "Y" ] &&
-    [ -x "$BIN_DIR/mn" ] && [ -x "$BIN_DIR/mn-api" ] && [ -x "$VENV_DIR/bin/mn" ] && [ -x "$VENV_DIR/bin/mn-api" ]; then
-    print_success "Keeping the existing client installation."
-    return 0
-  fi
-  if [ "$MN_INSTALL_RESET" = "Y" ]; then
-    printf 'warning: Reset permanently removes this client connection, credentials, logs and downloaded results.\nType YES to reset this client installation: ' >&3
-    if [ -t 0 ]; then
-      IFS= read -r confirmation || confirmation=""
-    elif { exec 4</dev/tty; } 2>/dev/null; then
-      IFS= read -r confirmation <&4 || confirmation=""
-      exec 4<&-
-    else
-      IFS= read -r confirmation || confirmation=""
-    fi
-    if [ "$confirmation" != "YES" ]; then
-      print_warning "Reset cancelled; no client data was changed."
+  if [ "$MN_INSTALL_RESET" = Y ]; then
+    printf 'Reset removes this client connection, credentials, logs and downloads. Type YES to continue: ' >&3
+    IFS= read -r confirmation || confirmation=""
+    if [ "$confirmation" != YES ]; then
+      print_warning "Reset cancelled."
       return 0
     fi
+  elif [ "$reinstall" = N ] && [ -f "$INSTALL_DIR/client-current/bin/mn.wasm" ] && [ -f "$INSTALL_DIR/client-current/bin/mn-api.wasm" ] && [ -f "$INSTALL_DIR/client-current/bin/mn-client-support.wasm" ] && [ -x "$BIN_DIR/mn" ] && [ -x "$BIN_DIR/mn-api" ] && [ -x "$BIN_DIR/mn-client-support" ]; then
+    print_success "Keeping the existing Wasm client."
+    return 0
+  fi
+  if [ "$MN_INSTALL_RESET" = Y ]; then
+    mn_preflight_reset || return 1
     rm -f "$INSTALL_DIR/client.json" "$INSTALL_DIR/api.token"
     rm -rf "$INSTALL_DIR/outputs" "$INSTALL_DIR/logs"
   fi
   umask 077
   mkdir -p "$INSTALL_DIR"
-  # Mark partial installs too, so retry cannot mistake them for runtime homes.
-  if [ ! -f "$INSTALL_METADATA_FILE" ]; then
-    printf '{"install_role":"client","install_type":"binary"}\n' >"$INSTALL_METADATA_FILE"
+  if [ ! -f "$INSTALL_DIR/install_metadata.json" ]; then
+    printf '{"install_role":"client","install_type":"%s"}\n' "$MN_INSTALL_MODE" >"$INSTALL_DIR/install_metadata.json"
   fi
-  mn_prepare_installer_paths
-  INSTALL_CLI="Y"
-  INSTALL_API="Y"
-  INSTALL_PYTHON_SDK="N"
-  INSTALL_AGENTS="N"
-  INSTALL_CONTEXT_ENGINE="N"
-  INSTALL_WEB_UI="N"
-  INSTALL_REDIS="N"
-  INSTALL_OPENSHELL="N"
-  START_NOW="N"
-  print_header
-  mn_print_install_summary
-  mn_print_stage "Checking requirements"
-  mn_ensure_python_package_index_file
-  resolve_python_runtime
-  ensure_pip
-  mn_print_stage "Installing CLI and API"
-  "$MN_PYTHON_BIN" - "$INSTALL_DIR" <<'PY'
-import os, secrets, sys
-from pathlib import Path
-home = Path(sys.argv[1])
-token = home / "api.token"
-if not token.exists():
-    fd = os.open(token, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as output:
-        output.write(secrets.token_urlsafe(32) + "\n")
-PY
-  (
-    client_backup="${VENV_DIR}.client-backup.$$"
-    client_success="N"
-    trap 'if [ "$client_success" != "Y" ]; then rm -rf "$VENV_DIR"; if [ -d "$client_backup" ]; then mv "$client_backup" "$VENV_DIR"; fi; fi' EXIT
-    if [ -e "$VENV_DIR" ]; then mv "$VENV_DIR" "$client_backup"; fi
-    install_python_packages
-    # Fail an incompatible old package selection before replacing command links.
-    run_quiet "client-package-check" "$VENV_DIR/bin/python" -c 'from mn_sdk.runtime_connection import installation_role; from mn_sdk.runtime_control import RuntimeControlClient; from mn_cli.main import app; from mn_api.app import create_app; assert installation_role() == "client"; create_app()'
-    client_success="Y"
-    rm -rf "$client_backup"
-  )
-  mn_print_stage "Configuring commands"
-  "$MN_PYTHON_BIN" - "$INSTALL_DIR" "$INSTALL_VERSION" "$CLI_INSTALL_VERSION" <<'PY'
-import json, shlex, sys
-from pathlib import Path
-home = Path(sys.argv[1])
-(home / "bin").mkdir(exist_ok=True)
-for command in ("mn", "mn-api"):
-    target = home / "bin" / command
-    # Bind commands to this installation even in a shell with a different MN_HOME.
-    content = "#!/usr/bin/env bash\nset -euo pipefail\nexport MN_HOME=" + shlex.quote(str(home))
-    content += '\nexport MN_ENV="${MN_ENV:-prod}"\nexec ' + shlex.quote(str(home / "venv/bin" / command)) + ' "$@"\n'
-    temporary = target.with_suffix(".new")
-    temporary.write_text(content)
-    temporary.chmod(0o755)
-    temporary.replace(target)
-metadata = {"install_role": "client", "install_type": "binary", "install_version": sys.argv[2], "cli_version": sys.argv[3]}
-temporary = home / "install_metadata.json.new"
-temporary.write_text(json.dumps(metadata, indent=2) + "\n")
-temporary.replace(home / "install_metadata.json")
-PY
-  mn_write_shell_environment
-  mn_print_install_complete
-}
-
-run_install_github() {
-  #!/usr/bin/env bash
-
-  set -euo pipefail
-
-  # Keep installer output visible even when a subcommand redirects stdout/stderr.
-  exec 3>&1
-
-  # Never let git/pip block the installer by asking for GitHub credentials.
-  export GIT_TERMINAL_PROMPT="${GIT_TERMINAL_PROMPT:-0}"
-  export GH_PROMPT_DISABLED="${GH_PROMPT_DISABLED:-1}"
-  export PIP_NO_INPUT="${PIP_NO_INPUT:-1}"
-
-  MN_MANAGED_PYTHON="${MN_MANAGED_PYTHON:-1}"
-  MN_MANAGED_PYTHON_VERSION="${MN_MANAGED_PYTHON_VERSION:-$MN_DEFAULT_MANAGED_PYTHON_VERSION}"
-  MN_MANAGED_PYTHON_ROOT="${MN_MANAGED_PYTHON_DIR:-${MN_HOME:-${HOME}/.mn}/python}"
-  MN_UV_ROOT="${MN_UV_DIR:-${MN_HOME:-${HOME}/.mn}/uv}"
-  MN_UV_BIN=""
-  MN_GITHUB_TOKEN_LOOKED_UP="N"
-  MN_GITHUB_TOKEN_VALUE=""
-  MN_GITHUB_GIT_AUTH_CONFIGURED="N"
-
-  function find_source_workspace() {
-    local script_dir
-    script_dir="$(mn_script_dir)"
-
-    local candidates=()
-    [ -n "${MN_SOURCE_DIR:-}" ] && candidates+=("$MN_SOURCE_DIR")
-    candidates+=(
-      "$PWD"
-      "$(dirname "$PWD")"
-      "$(dirname "$script_dir")"
-      "$HOME/Projects/mirror-neuron-set"
-    )
-
-    local candidate
-    for candidate in "${candidates[@]}"; do
-      [ -n "$candidate" ] || continue
-      if [ -d "$candidate/mn-python-sdk" ] &&
-        [ -d "$candidate/mn-python-sdk/packages/common" ] &&
-        [ -d "$candidate/mn-cli" ] &&
-        [ -d "$candidate/mn-api" ]; then
-        (cd "$candidate" && pwd)
-        return 0
-      fi
-    done
-
-    return 1
-  }
-
-  function run_quiet() {
-    local label="$1"
-    shift
-    local log_dir="${TMPDIR:-/tmp}/mirror_neuron_install"
-    mkdir -p "$log_dir"
-    local log_file="${log_dir}/${label//[^A-Za-z0-9_.-]/_}.$$.log"
-
-    if ! "$@" >"$log_file" 2>&1; then
-      print_error "$label failed. Details: $log_file"
-      if [ "$MN_INSTALL_VERBOSE" = "Y" ]; then
-        tail -n 20 "$log_file" >&3 2>/dev/null || true
-      else
-        printf '  Re-run with --verbose to show the last log lines.\n' >&3
-      fi
-      if grep -Eqi "could not read Username for 'https://github.com'|authentication failed|repository not found" "$log_file" 2>/dev/null; then
-        print_error "GitHub clone authentication failed. For private MirrorNeuron repositories, run 'gh auth login' or set GITHUB_TOKEN/GH_TOKEN and rerun."
-      fi
-      exit 1
-    fi
-  }
-
-  function require_cmd() {
-    local cmd="$1"
-    if ! command -v "$cmd" >/dev/null 2>&1; then
-      print_error "'$cmd' is required but not installed."
-      exit 1
-    fi
-  }
-
-  function resolve_github_token() {
-    local token=""
-
-    if [ "$MN_GITHUB_TOKEN_LOOKED_UP" = "Y" ]; then
-      return 0
-    fi
-
-    token="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
-    if [ -z "$token" ] && command -v gh >/dev/null 2>&1; then
-      token="$(gh auth token 2>/dev/null || true)"
-    fi
-
-    MN_GITHUB_TOKEN_LOOKED_UP="Y"
-    MN_GITHUB_TOKEN_VALUE="$token"
-  }
-
-  function configure_github_git_auth() {
-    local token askpass log_dir
-
-    if [ "$MN_GITHUB_GIT_AUTH_CONFIGURED" = "Y" ]; then
-      return 0
-    fi
-
-    resolve_github_token
-    token="$MN_GITHUB_TOKEN_VALUE"
-    if [ -z "$token" ]; then
-      return 0
-    fi
-
-    log_dir="${TMPDIR:-/tmp}/mirror_neuron_install"
-    mkdir -p "$log_dir"
-    askpass="${log_dir}/github-askpass.$$"
-    cat >"$askpass" <<'EOF'
-#!/usr/bin/env sh
-case "$1" in
-    *Username*) printf '%s\n' "x-access-token" ;;
-    *Password*) printf '%s\n' "$MN_GITHUB_TOKEN_FOR_GIT" ;;
-    *) printf '%s\n' "$MN_GITHUB_TOKEN_FOR_GIT" ;;
-esac
-EOF
-    chmod 700 "$askpass"
-    export MN_GITHUB_TOKEN_FOR_GIT="$token"
-    export GIT_ASKPASS="$askpass"
-    MN_GITHUB_GIT_AUTH_CONFIGURED="Y"
-    print_detail "Configured GitHub authentication for non-interactive Git clones."
-  }
-
-  function python_version() {
-    "$1" -c 'import sys; print(".".join(str(part) for part in sys.version_info[:3]))' 2>/dev/null
-  }
-
-  function python_is_supported() {
-    "$1" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)' >/dev/null 2>&1
-  }
-
-  function python_minor_version() {
-    "$1" -c 'import sys; print(".".join(str(part) for part in sys.version_info[:2]))' 2>/dev/null
-  }
-
-  function python_is_selected_minor() {
-    [ "$(python_minor_version "$1" || true)" = "$MN_MANAGED_PYTHON_VERSION" ]
-  }
-
-  function curl_github() {
-    local token
-    resolve_github_token
-    token="$MN_GITHUB_TOKEN_VALUE"
-    if [ -n "$token" ]; then
-      curl -H "Authorization: Bearer $token" "$@"
-    else
-      curl "$@"
-    fi
-  }
-
-  function managed_python_enabled() {
-    case "$MN_MANAGED_PYTHON" in
-    0 | false | FALSE | False | no | NO | No | n | N) return 1 ;;
-    *) return 0 ;;
-    esac
-  }
-
-  function validate_managed_python_version() {
-    if [[ ! "$MN_MANAGED_PYTHON_VERSION" =~ ^[0-9]+[.][0-9]+$ ]]; then
-      print_error "MN_MANAGED_PYTHON_VERSION must be a Python minor version like 3.12."
-      exit 1
-    fi
-  }
-
-  function install_uv() {
-    local os uv_bin_dir installer
-    os="$(uname -s)"
-
-    case "$os" in
-    Darwin | Linux) ;;
-    *)
-      print_error "Unsupported platform for uv-managed Python: ${os}."
-      print_error "Set MN_PYTHON=/path/to/python${MN_MANAGED_PYTHON_VERSION} and rerun."
-      exit 1
-      ;;
-    esac
-
-    if ! command -v curl >/dev/null 2>&1; then
-      print_error "'curl' is required to install uv."
-      exit 1
-    fi
-
-    uv_bin_dir="${MN_UV_ROOT}/bin"
-    installer="$(mktemp "${TMPDIR:-/tmp}/mn-uv-install.XXXXXX")"
-    mkdir -p "$uv_bin_dir"
-
-    print_step "Installing uv for private Python management"
-    if ! curl_github -fsSL "https://astral.sh/uv/install.sh" -o "$installer"; then
-      rm -f "$installer"
-      print_error "Could not download the uv installer."
-      print_error "Install uv manually or set MN_PYTHON=/path/to/python${MN_MANAGED_PYTHON_VERSION}."
-      exit 1
-    fi
-
-    if ! mn_run_uv_installer "$installer" "$uv_bin_dir" >/dev/null 2>&1; then
-      rm -f "$installer"
-      print_error "Could not install uv."
-      print_error "Install uv manually or set MN_PYTHON=/path/to/python${MN_MANAGED_PYTHON_VERSION}."
-      exit 1
-    fi
-    rm -f "$installer"
-
-    MN_UV_BIN="$uv_bin_dir/uv"
-    if [ ! -x "$MN_UV_BIN" ]; then
-      print_error "uv installer did not create $MN_UV_BIN."
-      exit 1
-    fi
-
-    print_detail "Installed uv at $MN_UV_BIN."
-  }
-
-  function resolve_uv() {
-    if [ -n "$MN_UV_BIN" ]; then
-      return
-    fi
-
-    MN_UV_BIN="$(command -v uv 2>/dev/null || true)"
-    if [ -n "$MN_UV_BIN" ]; then
-      return
-    fi
-
-    MN_UV_BIN="${MN_UV_ROOT}/bin/uv"
-    if [ -x "$MN_UV_BIN" ]; then
-      return
-    fi
-
-    install_uv
-  }
-
-  function managed_python_is_expected() {
-    local python_bin="$1"
-    [ -x "$python_bin" ] &&
-      python_is_supported "$python_bin" &&
-      [ "$(python_minor_version "$python_bin" || true)" = "$MN_MANAGED_PYTHON_VERSION" ]
-  }
-
-  function find_uv_managed_python() {
-    UV_PYTHON_INSTALL_DIR="$MN_MANAGED_PYTHON_ROOT" \
-      UV_CACHE_DIR="${MN_UV_ROOT}/cache" \
-      "$MN_UV_BIN" python find --managed-python --no-python-downloads "$MN_MANAGED_PYTHON_VERSION" 2>/dev/null || true
-  }
-
-  function install_managed_python() {
-    validate_managed_python_version
-
-    local managed_bin
-
-    print_step "Resolving private Python ${MN_MANAGED_PYTHON_VERSION} runtime with uv"
-    print_step "Installing private Python ${MN_MANAGED_PYTHON_VERSION} under ${MN_MANAGED_PYTHON_ROOT}."
-    resolve_uv
-
-    managed_bin="$(find_uv_managed_python)"
-    if ! managed_python_is_expected "$managed_bin"; then
-      run_quiet "uv-python-install" env \
-        "UV_PYTHON_INSTALL_DIR=$MN_MANAGED_PYTHON_ROOT" \
-        "UV_CACHE_DIR=${MN_UV_ROOT}/cache" \
-        "UV_NO_PROGRESS=1" \
-        "$MN_UV_BIN" python install "$MN_MANAGED_PYTHON_VERSION"
-      managed_bin="$(find_uv_managed_python)"
-    fi
-    if [ -z "$managed_bin" ]; then
-      managed_bin="$(find "$MN_MANAGED_PYTHON_ROOT" -path '*/bin/python3' -print | head -n 1 || true)"
-    fi
-
-    if ! managed_python_is_expected "$managed_bin"; then
-      print_error "Managed Python install did not produce Python ${MN_MANAGED_PYTHON_VERSION} at ${managed_bin}."
-      exit 1
-    fi
-
-    MN_PYTHON_BIN="$(mn_base_python_executable "$managed_bin")" || {
-      print_error "Could not resolve a stable base Python interpreter from $managed_bin."
-      exit 1
-    }
-    print_detail "Using uv-managed Python $(python_version "$managed_bin") at $managed_bin."
-  }
-
-  function print_python_requirement_error() {
-    local selected="${1:-}"
-    local version=""
-
-    print_error "MirrorNeuron Python components require Python ${MN_MANAGED_PYTHON_VERSION}.x by default."
-    if [ -n "$selected" ]; then
-      version="$(python_version "$selected" || true)"
-      if [ -n "$version" ]; then
-        print_error "Selected Python '$selected' is version $version."
-      else
-        print_error "Selected Python '$selected' could not be run."
-      fi
-    fi
-    print_error "Install Python ${MN_MANAGED_PYTHON_VERSION}.x yourself, or allow the uv-managed private runtime fallback."
-    print_error "You can also rerun with: MN_PYTHON=/opt/homebrew/bin/python${MN_MANAGED_PYTHON_VERSION} ./$(basename "$0")"
-  }
-
-  function resolve_python_runtime() {
-    local candidate resolved
-    local candidates=()
-
-    if [ -n "$MN_PYTHON_BIN" ]; then
-      return
-    fi
-
-    if [ -n "${MN_PYTHON:-}" ]; then
-      candidates+=("$MN_PYTHON")
-    else
-      candidates+=("python${MN_MANAGED_PYTHON_VERSION}" python3 python)
-    fi
-
-    for candidate in "${candidates[@]}"; do
-      resolved="$(command -v "$candidate" 2>/dev/null || true)"
-      if [ -z "$resolved" ]; then
-        if [ -n "${MN_PYTHON:-}" ]; then
-          print_python_requirement_error "$candidate"
-          exit 1
-        fi
-        continue
-      fi
-      if python_is_supported "$resolved" && python_is_selected_minor "$resolved"; then
-        MN_PYTHON_BIN="$(mn_base_python_executable "$resolved")" || {
-          print_error "Could not resolve a stable base Python interpreter from $resolved."
-          exit 1
-        }
-        print_detail "Using Python $(python_version "$MN_PYTHON_BIN") at $MN_PYTHON_BIN."
-        return
-      fi
-      if [ -n "${MN_PYTHON:-}" ]; then
-        print_python_requirement_error "$resolved"
-        exit 1
-      fi
-    done
-
-    if managed_python_enabled; then
-      install_managed_python
-      print_detail "Using Python $(python_version "$MN_PYTHON_BIN") at $MN_PYTHON_BIN."
-      return
-    fi
-
-    print_warning "Managed Python fallback is disabled."
-    resolved="$(command -v "python${MN_MANAGED_PYTHON_VERSION}" 2>/dev/null || true)"
-    print_python_requirement_error "$resolved"
-    exit 1
-  }
-
-  INSTALL_DIR="${MN_HOME:-${HOME}/.mn}"
-  BIN_DIR="${INSTALL_DIR}/bin"
-  VENV_DIR="${INSTALL_DIR}/venv"
-  MN_PYTHON_BIN=""
-  SOURCE_WORKSPACE=""
-  SCRIPT_DIR="$(mn_script_dir)"
-  RUNTIME_COMPOSE_TEMPLATE="${MN_RUNTIME_COMPOSE_TEMPLATE:-}"
-  RUNTIME_COMPOSE_FILE="${INSTALL_DIR}/docker-compose.yml"
-  RUNTIME_COMPOSE_ENV="${INSTALL_DIR}/docker-compose.env"
-  MN_WEB_UI_SOURCE_MODE="${MN_WEB_UI_SOURCE_MODE:-source}"
-  MN_WEB_UI_SOURCE_MOUNT="${MN_WEB_UI_SOURCE_MOUNT:-${INSTALL_DIR}/webui}"
-  MN_WEB_UI_PACKAGE_VERSION="${MN_WEB_UI_PACKAGE_VERSION:-${MN_DEFAULT_WEB_UI_VERSION#v}}"
-  INSTALL_CONTEXT_ENGINE="Y"
-  MEMBRANE_REPO="${MN_MEMBRANE_REPO:-MirrorNeuronLab/Membrane}"
-  MEMBRANE_GIT_URL="${MN_MEMBRANE_GIT_URL:-}"
-  MEMBRANE_DIR="${MN_MEMBRANE_DIR:-${INSTALL_DIR}/Membrane}"
-  AGENTS_REPO="${MN_AGENTS_REPO:-MirrorNeuronLab/mn-agents}"
-  MN_AGENTS_GIT_URL="${MN_AGENTS_GIT_URL:-}"
-  MN_AGENTS_ROOT="${MN_AGENTS_ROOT:-}"
-  MN_AGENTS_REF="${MN_AGENTS_REF:-}"
-  MN_HOST_HOME_DIR="${MN_HOST_HOME_DIR:-${MN_HOST_MN_DIR:-${INSTALL_DIR}}}"
-  MN_HOST_ARTIFACTS_DIR="${MN_HOST_ARTIFACTS_DIR:-${MN_HOST_HOME_DIR}/runs}"
-  MN_HOST_BLOB_STORE_DIR="${MN_HOST_BLOB_STORE_DIR:-${MN_HOST_HOME_DIR}/blobs}"
-  MN_HOST_SHARED_STORAGE_ROOT="${MN_HOST_SHARED_STORAGE_ROOT:-${MN_HOST_SHARED_ARTIFACT_ROOT:-${MN_HOST_HOME_DIR}/shared}}"
-  MN_SYNCTHING_ENABLED="${MN_SYNCTHING_ENABLED:-auto}"
-  MN_SYNCTHING_IMAGE="${MN_SYNCTHING_IMAGE:-$MN_DEFAULT_SYNCTHING_IMAGE}"
-  MN_SYNCTHING_GUI_PORT="${MN_SYNCTHING_GUI_PORT:-58384}"
-  MN_SYNCTHING_SYNC_PORT="${MN_SYNCTHING_SYNC_PORT:-22000}"
-  MN_SYNCTHING_RESCAN_INTERVAL_SECONDS="${MN_SYNCTHING_RESCAN_INTERVAL_SECONDS:-3600}"
-  MN_BLUEPRINT_PYTHON_ENVS_DIR="${MN_BLUEPRINT_PYTHON_ENVS_DIR:-}"
-  MN_HOST_OPENSHELL_CONFIG_DIR="${OPENSHELL_CONTAINER_CONFIG_DIR:-${INSTALL_DIR}/.config/openshell-mirror-neuron}"
-  MN_HOST_OPENSHELL_STATE_DIR="${MN_HOST_OPENSHELL_STATE_DIR:-${INSTALL_DIR}/openshell-state}"
-  OPENSHELL_GATEWAY_USER="${OPENSHELL_GATEWAY_USER:-$(id -u):$(id -g)}"
-  MN_DYNAMIC_REDIS_PORT_START="${MN_DYNAMIC_REDIS_PORT_START:-56379}"
-  MN_DYNAMIC_REDIS_PORT_END="${MN_DYNAMIC_REDIS_PORT_END:-56478}"
-
-  INSTALL_WEB_UI="Y"
-  INSTALL_REDIS="Y"
-  INSTALL_OPENSHELL="Y"
-  START_NOW="Y"
-  REINSTALL="Y"
-  NON_INTERACTIVE="Y"
-  INSTALL_PYTHON_SDK="Y"
-  INSTALL_CLI="Y"
-  INSTALL_API="Y"
-  INSTALL_VERSION="${MN_INSTALL_VERSION:-}"
-  MN_PACKAGE_VERSION=""
-  CORE_REPO="${MN_CORE_REPO:-MirrorNeuronLab/MirrorNeuron}"
-  MN_SKILLS_GIT_URL="${MN_SKILLS_GIT_URL:-}"
-  CORE_RELEASE_TAG=""
-
-  function github_usage() {
-    local script_name="${MN_INSTALL_SCRIPT_NAME:-$(basename "$0")}"
-    cat >&3 <<EOF
-Usage: ./$script_name --mode github [options]
-
-Installs MirrorNeuron from GitHub repositories. Use through --mode github.
-
-Options:
-  --version TAG                 Install this release tag from each GitHub repo. If omitted, use each repo's default branch.
-  --yes                         Run non-interactively with defaults and flags. This is the default.
-  --interactive                 Ask each install question before proceeding.
-  --reset                       Permanently clear runtime data first; requires typing YES.
-  -v, --verbose                 Show installation details and command paths.
-  --no-reinstall                Keep an existing install instead of overwriting it.
-  --web-ui / --no-web-ui        Enable or skip GitHub Web UI install/build.
-  --redis / --no-redis          Enable or skip Redis Docker setup.
-  --context-engine / --no-context-engine
-                                Enable or skip Membrane context engine setup.
-  --build-membrane              Local mode: build Membrane source instead of pulling GAR.
-                                Ignored in github/binary modes. Source: MN_MEMBRANE_DIR
-                                or the sibling Membrane checkout.
-  --openshell / --no-openshell  Enable or skip OpenShell gateway setup.
-  --syncthing / --no-syncthing  Enable or skip Syncthing shared-storage replication.
-  --start / --no-start          Start or skip starting MirrorNeuron after install.
-  --python-components LIST      Install only these components: sdk,cli,api.
-                                Use all or none as shortcuts.
-  --python-sdk / --no-python-sdk
-  --cli / --no-cli
-  --api / --no-api
-  --skills-git-url URL          Same as MN_SKILLS_GIT_URL.
-  MN_AGENTS_ROOT=/path          Override the local agent template catalog.
-  MN_AGENTS_REPO=OWNER/REPO     Agent template catalog repo. Default: MirrorNeuronLab/mn-agents.
-  MN_AGENTS_GIT_URL=URL         Full agent template catalog Git URL override.
-  MN_AGENTS_REF=REF             Agent template catalog ref. Default: --version or repo default branch.
-  --python PATH                 Same as MN_PYTHON. Must match Python ${MN_MANAGED_PYTHON_VERSION}.x.
-  --no-managed-python           Do not use uv to install a private Python runtime.
-  MN_HOME=/path                 Override the runtime state directory. Defaults to ${HOME}/.mn.
-  GITHUB_TOKEN/GH_TOKEN         Token for private GitHub repositories. An existing gh auth login is also used.
-  -h, --help                    Show this help.
-
-Examples:
-  ./$script_name --mode github --no-web-ui
-  ./$script_name --mode github --version ${MN_DEFAULT_INSTALL_VERSION}
-  ./$script_name --mode github --interactive
-  ./$script_name --mode github --python-components sdk,api
-  MN_PYTHON=/opt/homebrew/bin/python${MN_MANAGED_PYTHON_VERSION} ./$script_name --mode github
-EOF
-  }
-
-  function set_python_components() {
-    local value="$1"
-    local component
-    local -a components
-
-    INSTALL_PYTHON_SDK="N"
-    INSTALL_CLI="N"
-    INSTALL_API="N"
-
-    IFS=',' read -r -a components <<<"$value"
-    for component in ${components[@]+"${components[@]}"}; do
-      component="$(echo "$component" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
-      case "$component" in
-      all)
-        INSTALL_PYTHON_SDK="Y"
-        INSTALL_CLI="Y"
-        INSTALL_API="Y"
-        ;;
-      none) ;;
-      sdk | python-sdk)
-        INSTALL_PYTHON_SDK="Y"
-        ;;
-      cli)
-        INSTALL_CLI="Y"
-        ;;
-      api)
-        INSTALL_API="Y"
-        ;;
-      "") ;;
-      *)
-        print_error "Unknown Python component: $component"
-        github_usage
-        exit 1
-        ;;
-      esac
-    done
-  }
-
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-    --yes | -y) NON_INTERACTIVE="Y" ;;
-    --interactive) NON_INTERACTIVE="N" ;;
-    --no-reinstall) REINSTALL="N" ;;
-    --web-ui) INSTALL_WEB_UI="Y" ;;
-    --no-web-ui) INSTALL_WEB_UI="N" ;;
-    --redis) INSTALL_REDIS="Y" ;;
-    --no-redis) INSTALL_REDIS="N" ;;
-    --context-engine) INSTALL_CONTEXT_ENGINE="Y" ;;
-    --no-context-engine) INSTALL_CONTEXT_ENGINE="N" ;;
-    --openshell) INSTALL_OPENSHELL="Y" ;;
-    --no-openshell) INSTALL_OPENSHELL="N" ;;
-    --syncthing) MN_SYNCTHING_ENABLED="auto" ;;
-    --no-syncthing) MN_SYNCTHING_ENABLED="0" ;;
-    --start) START_NOW="Y" ;;
-    --no-start) START_NOW="N" ;;
-    --python-sdk) INSTALL_PYTHON_SDK="Y" ;;
-    --no-python-sdk) INSTALL_PYTHON_SDK="N" ;;
-    --cli) INSTALL_CLI="Y" ;;
-    --no-cli) INSTALL_CLI="N" ;;
-    --api) INSTALL_API="Y" ;;
-    --no-api) INSTALL_API="N" ;;
-    --version)
-      shift
-      if [ "$#" -eq 0 ]; then
-        print_error "--version requires a release tag such as ${MN_DEFAULT_INSTALL_VERSION}."
-        github_usage
-        exit 1
-      fi
-      INSTALL_VERSION="$1"
-      ;;
-    --version=*)
-      INSTALL_VERSION="${1#*=}"
-      ;;
-    --skills-repo)
-      shift
-      if [ "$#" -eq 0 ]; then
-        print_error "--skills-repo requires a value."
-        github_usage
-        exit 1
-      fi
-      print_error "--skills-repo is no longer supported; skills are resolved from package dependencies."
-      exit 1
-      ;;
-    --skills-repo=*)
-      print_error "--skills-repo is no longer supported; skills are resolved from package dependencies."
-      exit 1
-      ;;
-    --skills-git-url)
-      shift
-      if [ "$#" -eq 0 ]; then
-        print_error "--skills-git-url requires a value."
-        github_usage
-        exit 1
-      fi
-      MN_SKILLS_GIT_URL="$1"
-      ;;
-    --skills-git-url=*) MN_SKILLS_GIT_URL="${1#*=}" ;;
-    --python-components)
-      shift
-      if [ "$#" -eq 0 ]; then
-        print_error "--python-components requires a value."
-        github_usage
-        exit 1
-      fi
-      set_python_components "$1"
-      ;;
-    --python-components=*) set_python_components "${1#*=}" ;;
-    --python)
-      shift
-      if [ "$#" -eq 0 ]; then
-        print_error "--python requires a path."
-        github_usage
-        exit 1
-      fi
-      MN_PYTHON="$1"
-      ;;
-    --python=*) MN_PYTHON="${1#*=}" ;;
-    --no-managed-python) MN_MANAGED_PYTHON=0 ;;
-    -h | --help)
-      github_usage
-      exit 0
-      ;;
-    *)
-      print_error "Unknown option: $1"
-      printf 'Use ./install.sh --help for common options or --help-all for the full reference.\n' >&3
-      exit 1
-      ;;
-    esac
-    shift
-  done
-
-  function finalize_github_install_version() {
-    if [ -n "$INSTALL_VERSION" ]; then
-      mn_validate_version_tag_or_exit "$INSTALL_VERSION"
-      MN_INSTALL_VERSION="$INSTALL_VERSION"
-      CORE_RELEASE_TAG="$INSTALL_VERSION"
-      MN_PACKAGE_VERSION="$(mn_package_version_from_tag "$INSTALL_VERSION")"
-      RUNTIME_COMPOSE_TEMPLATE="${RUNTIME_COMPOSE_TEMPLATE:-${SCRIPT_DIR}/install_support/${INSTALL_VERSION}/docker-compose.yml}"
-    else
-      MN_INSTALL_VERSION=""
-      CORE_RELEASE_TAG=""
-      RUNTIME_COMPOSE_TEMPLATE="${RUNTIME_COMPOSE_TEMPLATE:-${SCRIPT_DIR}/docker-compose.yml}"
-    fi
-    export MN_INSTALL_VERSION
-  }
-
-  finalize_github_install_version
-
-  mn_prepare_runtime_docker || exit 1
-  mn_prepare_installer_paths
-  print_header
-
-  function github_ref_suffix() {
-    if [ -n "$INSTALL_VERSION" ]; then
-      printf '@%s' "$INSTALL_VERSION"
-    fi
-  }
-
-  function github_clone() {
-    local url="$1"
-    local target="$2"
-
-    if [ -n "$INSTALL_VERSION" ]; then
-      git clone --branch "$INSTALL_VERSION" --depth 1 "$url" "$target"
-    else
-      git clone --depth 1 "$url" "$target"
-    fi
-  }
-
-  function github_checkout_existing() {
-    local default_branch
-
-    if [ -n "$INSTALL_VERSION" ]; then
-      git fetch --tags origin "$INSTALL_VERSION" >/dev/null 2>&1
-      git checkout --force "$INSTALL_VERSION" >/dev/null 2>&1
-      return 0
-    fi
-
-    default_branch="$(git remote show origin 2>/dev/null | awk -F': ' '/HEAD branch/ {print $2; exit}')"
-    if [ -n "$default_branch" ]; then
-      git fetch origin "$default_branch" >/dev/null 2>&1
-      git checkout --force "$default_branch" >/dev/null 2>&1
-      git pull --ff-only origin "$default_branch" >/dev/null 2>&1
-    else
-      git pull --ff-only >/dev/null 2>&1
-    fi
-  }
-
-  function should_install_python_packages() {
-    [ "$INSTALL_PYTHON_SDK" = "Y" ] ||
-      [ "$INSTALL_CLI" = "Y" ] ||
-      [ "$INSTALL_API" = "Y" ] ||
-      [ "$INSTALL_CONTEXT_ENGINE" = "Y" ]
-  }
-
-  function validate_selections() {
-    if [ "$INSTALL_WEB_UI" = "Y" ] && [ "$INSTALL_API" != "Y" ]; then
-      print_warning "Installing Web UI without the API package. The UI will need an API service from another install."
-    fi
-  }
-
-  function context_engine_git_url() {
-    if [ -n "$MEMBRANE_GIT_URL" ]; then
-      printf '%s' "$MEMBRANE_GIT_URL"
-    else
-      printf 'https://github.com/%s.git' "$MEMBRANE_REPO"
-    fi
-  }
-
-  function core_git_url() {
-    printf 'https://github.com/%s.git' "$CORE_REPO"
-  }
-
-  function agents_git_url() {
-    if [ -n "$MN_AGENTS_GIT_URL" ]; then
-      printf '%s' "$MN_AGENTS_GIT_URL"
-    else
-      printf 'https://github.com/%s.git' "$AGENTS_REPO"
-    fi
-  }
-
-  function validate_agents_root() {
-    local root="$1"
-    if [ ! -f "${root}/index.json" ]; then
-      print_error "mn-agents index was not found at ${root}/index.json."
-      print_error "Set MN_AGENTS_ROOT to a valid mn-agents checkout or fix the catalog install."
-      exit 1
-    fi
-  }
-
-  function safe_agents_ref_path() {
-    printf '%s' "$1" | tr '/: ' '___'
-  }
-
-  function resolve_agents_ref() {
-    local default_branch
-    if [ -n "${MN_AGENTS_REF:-}" ]; then
-      printf '%s' "$MN_AGENTS_REF"
-      return 0
-    fi
-    if [ -n "${INSTALL_VERSION:-}" ]; then
-      printf '%s' "$INSTALL_VERSION"
-      return 0
-    fi
-    default_branch="$(git ls-remote --symref "$(agents_git_url)" HEAD 2>/dev/null | sed -n 's#^ref: refs/heads/\([^[:space:]]*\)[[:space:]]*HEAD$#\1#p' | head -n 1)"
-    if [ -z "$default_branch" ]; then
-      print_error "Could not resolve the default branch for $(agents_git_url)."
-      print_error "Set MN_AGENTS_REF explicitly and rerun."
-      exit 1
-    fi
-    printf '%s' "$default_branch"
-  }
-
-  function ensure_agent_catalog_root() {
-    local ref safe_ref root url
-    if [ -n "${MN_AGENTS_ROOT:-}" ]; then
-      validate_agents_root "$MN_AGENTS_ROOT"
-      (cd "$MN_AGENTS_ROOT" && pwd)
-      return 0
-    fi
-
-    ref="$(resolve_agents_ref)"
-    safe_ref="$(safe_agents_ref_path "$ref")"
-    root="${INSTALL_DIR}/agent-catalogs/mn-agents/${safe_ref}"
-    url="$(agents_git_url)"
-    mkdir -p "$(dirname "$root")"
-
-    if [ -e "$root" ] && [ ! -d "${root}/.git" ]; then
-      print_error "Expected cached mn-agents catalog to be a git checkout: ${root}"
-      print_error "Move or remove that path, or set MN_AGENTS_ROOT to a valid catalog."
-      exit 1
-    fi
-
-    if [ ! -d "${root}/.git" ]; then
-      run_quiet "clone-mn-agents-${safe_ref}" git clone --branch "$ref" --depth 1 "$url" "$root"
-    else
-      (
-        cd "$root"
-        git remote set-url origin "$url" >/dev/null 2>&1 || true
-        git fetch --tags origin "$ref" >/dev/null 2>&1
-        git checkout --force "$ref" >/dev/null 2>&1
-        if git show-ref --verify --quiet "refs/remotes/origin/${ref}"; then
-          git pull --ff-only origin "$ref" >/dev/null 2>&1
-        fi
-      ) || {
-        print_error "Could not update cached mn-agents catalog at ${root}."
-        exit 1
-      }
-    fi
-
-    validate_agents_root "$root"
-    printf '%s\n' "$root"
-  }
-
-  function context_engine_source_dir() {
-    if [ -z "${INSTALL_VERSION:-}" ] && [ -n "$SOURCE_WORKSPACE" ] && [ -f "$SOURCE_WORKSPACE/Membrane/Dockerfile" ]; then
-      MEMBRANE_DIR="$(cd "$SOURCE_WORKSPACE/Membrane" && pwd)"
-      printf '%s' "$SOURCE_WORKSPACE/Membrane"
-      return 0
-    fi
-    if [ -z "${INSTALL_VERSION:-}" ] && [ -n "${MN_MEMBRANE_DIR:-}" ] && [ -f "$MN_MEMBRANE_DIR/Dockerfile" ]; then
-      MEMBRANE_DIR="$(cd "$MN_MEMBRANE_DIR" && pwd)"
-      printf '%s' "$MN_MEMBRANE_DIR"
-      return 0
-    fi
-    if [ ! -d "$MEMBRANE_DIR" ]; then
-      run_quiet "clone-membrane-context-engine" github_clone "$(context_engine_git_url)" "$MEMBRANE_DIR"
-    else
-      (
-        cd "$MEMBRANE_DIR"
-        github_checkout_existing
-      )
-    fi
-    MEMBRANE_DIR="$(cd "$MEMBRANE_DIR" && pwd)"
-    mn_remove_dockerfile_frontend_directive "$MEMBRANE_DIR/Dockerfile"
-    printf '%s' "$MEMBRANE_DIR"
-  }
-
-  function setup_context_engine() {
-    remove_stale_runtime_containers_for_services context-engine-model membrane-context-engine
-    ensure_docker_model_runner
-    mn_prepare_membrane_image
-    runtime_compose up -d --no-build membrane-context-engine >/dev/null
-  }
-
-  function pull_context_engine_image() {
-    local image
-    image="$(read_env_value "$RUNTIME_COMPOSE_ENV" "MN_MEMBRANE_ENGINE_IMAGE")"
-    [ -n "$image" ] || image="$(read_env_value "$RUNTIME_COMPOSE_ENV" "ENGINE_IMAGE")"
-    [ -n "$image" ] || {
-      print_error "Membrane context-engine image is not configured."
-      return 1
-    }
-    case "$image" in
-    us-central1-docker.pkg.dev/mirrorneuron-public-packages/*)
-      if ! mn_pull_public_gar_image "$image"; then
-        print_error "Could not pull the public Membrane image from Google Artifact Registry."
-        return 1
-      fi
-      ;;
-    *)
-      runtime_compose pull membrane-context-engine
-      ;;
-    esac
-  }
-
-  function compose_profiles() {
-    local profiles=()
-    [ "$INSTALL_WEB_UI" = "Y" ] && profiles+=("web-ui")
-    [ "$INSTALL_OPENSHELL" = "Y" ] && profiles+=("openshell")
-    [ "$INSTALL_CONTEXT_ENGINE" = "Y" ] && profiles+=("context")
-    case "$(printf '%s' "$MN_SYNCTHING_ENABLED" | tr '[:upper:]' '[:lower:]')" in
-    '' | 0 | false | no | n | off | disabled) ;;
-    *) profiles+=("syncthing") ;;
-    esac
-    if [ "${#profiles[@]}" -eq 0 ]; then
-      printf ''
-      return 0
-    fi
-    local IFS=,
-    printf '%s' "${profiles[*]}"
-  }
-
-  function write_openshell_compose_config() {
-    local gateway_dir="${MN_HOST_OPENSHELL_CONFIG_DIR}/gateways/openshell"
-    local jwt_dir="${MN_HOST_OPENSHELL_STATE_DIR}/jwt"
-    mkdir -p "$gateway_dir"
-    mkdir -p "$jwt_dir"
-    if [ ! -s "${jwt_dir}/signing.pem" ] || [ ! -s "${jwt_dir}/public.pem" ] || [ ! -s "${jwt_dir}/kid" ]; then
-      generate_openshell_jwt_keys "$jwt_dir"
-    fi
-    printf 'openshell\n' >"${MN_HOST_OPENSHELL_CONFIG_DIR}/active_gateway"
-    cat >"${gateway_dir}/metadata.json" <<EOF
-{
-  "name": "openshell",
-  "gateway_endpoint": "http://openshell:${OPENSHELL_GATEWAY_PORT:-58080}",
-  "is_remote": false,
-  "gateway_port": ${OPENSHELL_GATEWAY_PORT:-58080}
-}
-EOF
-    cat >"${MN_HOST_OPENSHELL_STATE_DIR}/gateway.toml" <<EOF
-[openshell]
-version = 1
-
-[openshell.gateway]
-bind_address = "0.0.0.0:${OPENSHELL_GATEWAY_PORT:-58080}"
-log_level = "info"
-compute_drivers = ["docker"]
-sandbox_namespace = "mirror-neuron"
-default_image = "${OPENSHELL_SANDBOX_IMAGE:-$MN_DEFAULT_OPENSHELL_SANDBOX_IMAGE}"
-supervisor_image = "${OPENSHELL_SUPERVISOR_IMAGE:-$MN_DEFAULT_OPENSHELL_SUPERVISOR_IMAGE}"
-
-[openshell.gateway.gateway_jwt]
-signing_key_path = "${jwt_dir}/signing.pem"
-public_key_path = "${jwt_dir}/public.pem"
-kid_path = "${jwt_dir}/kid"
-gateway_id = "openshell"
-ttl_secs = 3600
-
-[openshell.gateway.auth]
-allow_unauthenticated_users = true
-
-[openshell.drivers.docker]
-default_image = "${OPENSHELL_SANDBOX_IMAGE:-$MN_DEFAULT_OPENSHELL_SANDBOX_IMAGE}"
-image_pull_policy = "IfNotPresent"
-sandbox_namespace = "mirror-neuron"
-grpc_endpoint = "http://openshell:${OPENSHELL_GATEWAY_PORT:-58080}"
-network_name = "${MN_DOCKER_NETWORK_NAME:-mirror-neuron-runtime}"
-EOF
-  }
-
-  function generate_mn_secret() {
-    local secret
-    local python_fallback="${MN_PYTHON_BIN:-}"
-
-    if command -v openssl >/dev/null 2>&1; then
-      if secret="$(openssl rand -hex 32 2>/dev/null)" && [ -n "$secret" ]; then
-        printf '%s\n' "$secret"
-        return 0
-      fi
-    fi
-
-    if command -v od >/dev/null 2>&1 && [ -r /dev/urandom ]; then
-      if secret="$(od -An -N32 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')" && [ -n "$secret" ]; then
-        printf '%s\n' "$secret"
-        return 0
-      fi
-    fi
-
-    if [ -z "$python_fallback" ]; then
-      python_fallback="$(command -v "python${MN_MANAGED_PYTHON_VERSION}" 2>/dev/null || true)"
-    fi
-    if [ -n "$python_fallback" ]; then
-      if secret="$("$python_fallback" -c 'import secrets; print(secrets.token_hex(32))' 2>/dev/null)" && [ -n "$secret" ]; then
-        printf '%s\n' "$secret"
-        return 0
-      fi
-    fi
-
-    return 1
-  }
-
-  function resolve_secret_file() {
-    local env_value="$1"
-    local file="$2"
-    local label="$3"
-    local value
-
-    case "$label:$env_value" in
-    MN_GRPC_AUTH_TOKEN:mirror_neuron_password | MN_GRPC_ADMIN_TOKEN:mirror_neuron_password_admin) env_value="" ;;
-    esac
-    if [ -n "$env_value" ] && [ "$env_value" != "mirrorneuron" ]; then
-      printf '%s\n' "$env_value" >"$file"
-      chmod 600 "$file" 2>/dev/null || true
-      printf '%s\n' "$env_value"
-      return 0
-    fi
-
-    mkdir -p "$INSTALL_DIR"
-    if [ -s "$file" ]; then
-      value="$(tr -d '[:space:]' <"$file")"
-      case "$label:$value" in
-      MN_GRPC_AUTH_TOKEN:mirror_neuron_password | MN_GRPC_ADMIN_TOKEN:mirror_neuron_password_admin) value="" ;;
-      esac
-      if [ -n "$value" ] && [ "$value" != "mirrorneuron" ]; then
-        chmod 600 "$file" 2>/dev/null || true
-        printf '%s\n' "$value"
-        return 0
-      fi
-    fi
-
-    if ! value="$(generate_mn_secret)"; then
-      value=""
-    fi
-    if [ -z "$value" ]; then
-      print_error "Failed to generate ${label}."
-      exit 1
-    fi
-    printf '%s\n' "$value" >"$file"
-    chmod 600 "$file" 2>/dev/null || true
-    printf '%s\n' "$value"
-  }
-
-  function resolve_mn_cookie() {
-    resolve_secret_file "${MN_COOKIE:-}" "${INSTALL_DIR}/erlang.cookie" "MN_COOKIE"
-  }
-
-  function resolve_network_token() {
-    resolve_secret_file "${MN_NETWORK_JOIN_TOKEN:-}" "${INSTALL_DIR}/network.token" "MN_NETWORK_JOIN_TOKEN"
-  }
-
-  function derive_network_secret() {
-    local token="$1"
-    local label="$2"
-    local material="mirror-neuron:${label}:${token}"
-    local digest
-    local python_fallback="${MN_PYTHON_BIN:-}"
-
-    if command -v shasum >/dev/null 2>&1; then
-      if digest="$(printf '%s' "$material" | shasum -a 256 2>/dev/null | awk '{print $1}')" && [ -n "$digest" ]; then
-        printf '%s\n' "$digest"
-        return 0
-      fi
-    fi
-
-    if command -v sha256sum >/dev/null 2>&1; then
-      if digest="$(printf '%s' "$material" | sha256sum 2>/dev/null | awk '{print $1}')" && [ -n "$digest" ]; then
-        printf '%s\n' "$digest"
-        return 0
-      fi
-    fi
-
-    if command -v openssl >/dev/null 2>&1; then
-      if digest="$(printf '%s' "$material" | openssl dgst -sha256 -r 2>/dev/null | awk '{print $1}')" && [ -n "$digest" ]; then
-        printf '%s\n' "$digest"
-        return 0
-      fi
-    fi
-
-    if [ -z "$python_fallback" ]; then
-      python_fallback="$(command -v "python${MN_MANAGED_PYTHON_VERSION}" 2>/dev/null || true)"
-    fi
-    if [ -n "$python_fallback" ]; then
-      if digest="$(printf '%s' "$material" | "$python_fallback" -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())' 2>/dev/null)" && [ -n "$digest" ]; then
-        printf '%s\n' "$digest"
-        return 0
-      fi
-    fi
-
-    print_error "Need shasum, sha256sum, a working openssl, or python${MN_MANAGED_PYTHON_VERSION} to derive Redis credentials."
-    exit 1
-  }
-
-  function resolve_redis_password() {
-    local admin_token="$1"
-    local mn_env="${MN_ENV:-dev}"
-    local password
-
-    case "$mn_env" in
-    prod | production)
-      password="$(derive_network_secret "$admin_token" "redis")"
-      mkdir -p "$INSTALL_DIR"
-      printf '%s\n' "$password" >"${INSTALL_DIR}/redis.password"
-      chmod 600 "${INSTALL_DIR}/redis.password" 2>/dev/null || true
-      printf '%s\n' "$password"
-      ;;
-    *)
-      printf '%s\n' "mirror_neuron_redis_dev"
-      ;;
-    esac
-  }
-
-  function read_env_value() {
-    local file="$1"
-    local key="$2"
-    [ -f "$file" ] || return 0
-    awk -F= -v key="$key" '$1 == key {print substr($0, index($0, "=") + 1); exit}' "$file"
-  }
-
-  function redis_probe_host() {
-    case "${1:-}" in
-    "" | 0.0.0.0 | :: | localhost) printf '127.0.0.1' ;;
-    *) printf '%s' "$1" ;;
-    esac
-  }
-
-  function redis_container_owns_port() {
-    local port="$1"
-    docker port mirror-neuron-redis 6379/tcp 2>/dev/null | awk -F: -v port="$port" '$NF == port {found=1} END {exit found ? 0 : 1}'
-  }
-
-  function redis_port_available() {
-    local host="$1"
-    local port="$2"
-    local probe_host
-    probe_host="$(redis_probe_host "$host")"
-
-    if redis_container_owns_port "$port"; then
-      return 0
-    fi
-    if (echo >"/dev/tcp/${probe_host}/${port}") >/dev/null 2>&1; then
-      return 1
-    fi
-    return 0
-  }
-
-  function resolve_redis_port() {
-    local bind_host="$1"
-    local persisted_port="$2"
-    local candidate
-
-    if [ -n "${MN_REDIS_PORT:-}" ]; then
-      candidate="$MN_REDIS_PORT"
-      if ! [[ "$candidate" =~ ^[0-9]+$ ]] || [ "$candidate" -lt 1 ] || [ "$candidate" -gt 65535 ]; then
-        print_error "MN_REDIS_PORT must be a TCP port between 1 and 65535."
-        exit 1
-      fi
-      if ! redis_port_available "$bind_host" "$candidate"; then
-        print_error "Redis port ${candidate} is already in use."
-        exit 1
-      fi
-      printf '%s\n' "$candidate"
-      return 0
-    fi
-
-    if [[ "$persisted_port" =~ ^[0-9]+$ ]] &&
-      [ "$persisted_port" -ge "$MN_DYNAMIC_REDIS_PORT_START" ] &&
-      [ "$persisted_port" -le "$MN_DYNAMIC_REDIS_PORT_END" ] &&
-      redis_port_available "$bind_host" "$persisted_port"; then
-      printf '%s\n' "$persisted_port"
-      return 0
-    fi
-
-    for candidate in $(seq "$MN_DYNAMIC_REDIS_PORT_START" "$MN_DYNAMIC_REDIS_PORT_END"); do
-      if redis_port_available "$bind_host" "$candidate"; then
-        printf '%s\n' "$candidate"
-        return 0
-      fi
-    done
-
-    print_error "No Redis port is available in ${MN_DYNAMIC_REDIS_PORT_START}-${MN_DYNAMIC_REDIS_PORT_END}."
-    exit 1
-  }
-
-  function resolve_docker_network_external() {
-    local network_name="$1"
-    local configured="${MN_DOCKER_NETWORK_EXTERNAL:-}"
-    local labels compose_project compose_network
-
-    if [ -n "$configured" ]; then
-      printf '%s\n' "$configured"
-      return 0
-    fi
-
-    if ! labels="$(docker network inspect -f '{{ index .Labels "com.docker.compose.project" }}|{{ index .Labels "com.docker.compose.network" }}' "$network_name" 2>/dev/null)"; then
-      printf 'false\n'
-      return 0
-    fi
-
-    compose_project="${labels%%|*}"
-    compose_network="${labels#*|}"
-    if [ "$compose_project" = "mirror-neuron" ] && [ "$compose_network" = "runtime" ]; then
-      printf 'false\n'
-    else
-      print_warning "Docker network ${network_name} already exists outside this Compose project; reusing it as an external network."
-      printf 'true\n'
-    fi
-  }
-
-  function resolve_openshell_gateway_bind_host() {
-    local network_name="$1"
-    local docker_os gateway
-
-    if [ -n "${OPENSHELL_GATEWAY_BIND_HOST:-}" ]; then
-      printf '%s\n' "$OPENSHELL_GATEWAY_BIND_HOST"
-      return 0
-    fi
-
-    docker_os="$(docker info --format '{{.OperatingSystem}}' 2>/dev/null | tr '[:upper:]' '[:lower:]' || true)"
-    if [ "$(uname -s)" = "Darwin" ] || [[ "$docker_os" == *"docker desktop"* ]]; then
-      printf '127.0.0.1\n'
-      return 0
-    fi
-
-    gateway="$(docker network inspect -f '{{ (index .IPAM.Config 0).Gateway }}' "$network_name" 2>/dev/null || true)"
-    printf '%s\n' "${gateway:-127.0.0.1}"
-  }
-
-  function reconcile_openshell_gateway_bind_host() {
-    local network_name="$1"
-    local desired_bind_host desired_endpoint current_bind_host current_endpoint tmp_env
-    desired_bind_host="$(resolve_openshell_gateway_bind_host "$network_name")"
-    desired_endpoint="${OPENSHELL_GATEWAY_ENDPOINT:-http://${desired_bind_host}:${OPENSHELL_GATEWAY_PORT:-58080}}"
-    current_bind_host="$(sed -n 's/^OPENSHELL_GATEWAY_BIND_HOST=//p' "$RUNTIME_COMPOSE_ENV" | tail -1)"
-    current_endpoint="$(sed -n 's/^OPENSHELL_GATEWAY_ENDPOINT=//p' "$RUNTIME_COMPOSE_ENV" | tail -1)"
-    if [ "$current_bind_host" = "$desired_bind_host" ] && [ "$current_endpoint" = "$desired_endpoint" ]; then
-      return 0
-    fi
-
-    tmp_env="${RUNTIME_COMPOSE_ENV}.tmp"
-    awk -v bind_host="$desired_bind_host" -v endpoint="$desired_endpoint" '
-        BEGIN { replaced_bind_host = 0; replaced_endpoint = 0 }
-        /^OPENSHELL_GATEWAY_BIND_HOST=/ {
-            if (!replaced_bind_host) print "OPENSHELL_GATEWAY_BIND_HOST=" bind_host
-            replaced_bind_host = 1
-            next
-        }
-        /^OPENSHELL_GATEWAY_ENDPOINT=/ {
-            if (!replaced_endpoint) print "OPENSHELL_GATEWAY_ENDPOINT=" endpoint
-            replaced_endpoint = 1
-            next
-        }
-        { print }
-        END {
-            if (!replaced_bind_host) print "OPENSHELL_GATEWAY_BIND_HOST=" bind_host
-            if (!replaced_endpoint) print "OPENSHELL_GATEWAY_ENDPOINT=" endpoint
-        }
-    ' "$RUNTIME_COMPOSE_ENV" >"$tmp_env"
-    mv "$tmp_env" "$RUNTIME_COMPOSE_ENV"
-    chmod 600 "$RUNTIME_COMPOSE_ENV" 2>/dev/null || true
-    if [ "$current_bind_host" != "$desired_bind_host" ]; then
-      mn_run_runtime_compose up -d --force-recreate openshell
-    fi
-  }
-
-  function wait_for_openshell_worker_service() {
-    local network_name="${MN_DOCKER_NETWORK_NAME:-mirror-neuron-runtime}"
-    local gateway_endpoint="http://openshell:${OPENSHELL_GATEWAY_PORT:-58080}"
-    local attempt=1
-    local max_attempts=60
-    local readiness_announced="N"
-
-    while [ "$attempt" -le "$max_attempts" ]; do
-      if docker run --rm \
-        --network "$network_name" \
-        --entrypoint openshell \
-        mirror-neuron-core:latest \
-        --gateway-endpoint "$gateway_endpoint" \
-        sandbox list >/dev/null 2>&1; then
-        if [ "$readiness_announced" = "Y" ]; then
-          print_step "OpenShell gateway is ready."
-        fi
-        return 0
-      fi
-      if [ "$readiness_announced" != "Y" ]; then
-        print_step "Waiting for OpenShell gateway to become ready"
-        readiness_announced="Y"
-      fi
-      sleep 1
-      attempt=$((attempt + 1))
-    done
-
-    print_error "OpenShell worker service did not become ready at ${gateway_endpoint} after ${max_attempts} seconds."
-    print_error "Next: docker logs openshell-cluster-openshell"
-    return 1
-  }
-
-  function ensure_runtime_host_directory() {
-    local path="$1"
-    local description="$2"
-    local override_name="$3"
-
-    if [ -e "$path" ] || [ -L "$path" ]; then
-      if [ ! -d "$path" ]; then
-        print_error "Expected ${description} to be a directory: ${path}"
-        print_error "Move or remove that path, or set ${override_name} to a directory."
-        exit 1
-      fi
-      chmod u+rwx "$path" 2>/dev/null || true
-      if [ ! -w "$path" ]; then
-        print_error "Expected ${description} to be writable: ${path}"
-        print_error "Repair ownership or set ${override_name} to a writable directory."
-        exit 1
-      fi
-      return 0
-    fi
-
-    mkdir -p "$path"
-    chmod u+rwx "$path" 2>/dev/null || true
-  }
-
-  function prepare_litellm_gateway_config() {
-    local gateway_dir="${MN_HOST_HOME_DIR}/models/litellm-gateway"
-    mkdir -p "$gateway_dir"
-    if [ ! -e "${gateway_dir}/config.yaml" ]; then
-      printf '{"model_list":[]}\n' >"${gateway_dir}/config.yaml"
-    fi
-    chmod u+rwX "$gateway_dir" "${gateway_dir}/config.yaml" 2>/dev/null || true
-  }
-
-  function write_runtime_compose_files() {
-    local context_auth_token profiles network_name network_external network_token redis_password mn_cookie runtime_skills_root runtime_agents_root runtime_package_index context_memory_enabled otterdesk_context_memory_enabled membrane_engine_tag membrane_engine_image litellm_gateway_bind_host openshell_gateway_bind_host openshell_gateway_endpoint api_host
-    local grpc_auth_token grpc_admin_token runtime_port_settings
-    grpc_auth_token="$(resolve_secret_file "${MN_GRPC_AUTH_TOKEN:-}" "${INSTALL_DIR}/grpc_auth.token" "MN_GRPC_AUTH_TOKEN")"
-    grpc_admin_token="$(resolve_secret_file "${MN_GRPC_ADMIN_TOKEN:-}" "${INSTALL_DIR}/grpc_admin.token" "MN_GRPC_ADMIN_TOKEN")"
-    context_auth_token="$(resolve_secret_file "${MN_CONTEXT_AUTH_TOKEN:-}" "${INSTALL_DIR}/context_auth.token" "MN_CONTEXT_AUTH_TOKEN")"
-    profiles="$(compose_profiles)"
-    api_host="${MN_API_HOST:-}"
-    if [ -z "$api_host" ]; then
-      if [ "$INSTALL_WEB_UI" = "Y" ]; then
-        api_host="0.0.0.0"
-      else
-        api_host="localhost"
-      fi
-    fi
-    litellm_gateway_bind_host="${MN_LITELLM_GATEWAY_BIND_HOST:-0.0.0.0}"
-    network_name="${MN_DOCKER_NETWORK_NAME:-mirror-neuron-runtime}"
-    openshell_gateway_bind_host="$(resolve_openshell_gateway_bind_host "$network_name")"
-    openshell_gateway_endpoint="${OPENSHELL_GATEWAY_ENDPOINT:-http://${openshell_gateway_bind_host}:${OPENSHELL_GATEWAY_PORT:-58080}}"
-    network_external="$(resolve_docker_network_external "$network_name")"
-    network_token="$(resolve_network_token)"
-    redis_password="$(resolve_redis_password "mirror_neuron_password_admin")"
-    mn_cookie="$(resolve_mn_cookie)"
-    runtime_skills_root="${MN_SKILLS_ROOT:-${MN_HOST_HOME_DIR}/skills}"
-    runtime_agents_root="$(ensure_agent_catalog_root)"
-    runtime_package_index="${MN_PACKAGE_INDEX_FILE:-}"
-    membrane_engine_tag="${MN_MEMBRANE_ENGINE_IMAGE_TAG:-$(mn_default_membrane_engine_tag)}"
-    if [[ "$membrane_engine_tag" != v* ]]; then
-      membrane_engine_tag="v${membrane_engine_tag}"
-    fi
-    membrane_engine_image="${MN_MEMBRANE_ENGINE_IMAGE:-${MN_CONTEXT_ENGINE_IMAGE:-${MN_DEFAULT_MEMBRANE_GAR_IMAGE}:${membrane_engine_tag}}}"
-    membrane_engine_image="$(mn_selected_membrane_image "$membrane_engine_image")"
-    if [ "$MN_BUILD_MEMBRANE" = "Y" ]; then membrane_engine_tag=""; fi
-    context_memory_enabled="${MN_CONTEXT_MEMORY_ENABLED:-1}"
-    otterdesk_context_memory_enabled="${OTTERDESK_CONTEXT_MEMORY_ENABLED:-$context_memory_enabled}"
-    if [ -n "${PACKAGE_INDEX_FILE:-}" ] && [ -f "$PACKAGE_INDEX_FILE" ]; then
-      runtime_package_index="${INSTALL_DIR}/package-index/python-packages.toml"
-      mkdir -p "$(dirname "$runtime_package_index")"
-      cp "$PACKAGE_INDEX_FILE" "$runtime_package_index"
-    fi
-
-    mkdir -p "$INSTALL_DIR"
-    ensure_runtime_host_directory "$MN_HOST_HOME_DIR" "MirrorNeuron home mount" "MN_HOST_HOME_DIR"
-    ensure_runtime_host_directory "$runtime_skills_root" "MirrorNeuron runtime modules root" "MN_SKILLS_ROOT"
-    ensure_runtime_host_directory "$MN_HOST_ARTIFACTS_DIR" "run artifacts host mount" "MN_HOST_ARTIFACTS_DIR"
-    ensure_runtime_host_directory "$MN_HOST_BLOB_STORE_DIR" "blob store host mount" "MN_HOST_BLOB_STORE_DIR"
-    ensure_runtime_host_directory "$MN_HOST_SHARED_STORAGE_ROOT" "shared storage host mount" "MN_HOST_SHARED_STORAGE_ROOT"
-    ensure_runtime_host_directory "$MN_HOST_OPENSHELL_CONFIG_DIR" "OpenShell config host mount" "MN_HOST_OPENSHELL_CONFIG_DIR"
-    ensure_runtime_host_directory "$MN_HOST_OPENSHELL_STATE_DIR" "OpenShell state host mount" "MN_HOST_OPENSHELL_STATE_DIR"
-    prepare_litellm_gateway_config
-    mn_write_runtime_compose_file "$RUNTIME_COMPOSE_TEMPLATE" "$RUNTIME_COMPOSE_FILE"
-    if [ "$INSTALL_OPENSHELL" = "Y" ]; then
-      write_openshell_compose_config
-    fi
-    runtime_port_settings="$(mn_runtime_port_settings "$RUNTIME_COMPOSE_ENV")"
-    cat >"$RUNTIME_COMPOSE_ENV" <<EOF
-COMPOSE_PROJECT_NAME=mirror-neuron
-COMPOSE_PROFILES=${profiles}
-MN_HOST_STATE_DIR=${INSTALL_DIR}
-MN_HOST_HOME_DIR=${MN_HOST_HOME_DIR}
-MN_HOST_ARTIFACTS_DIR=${MN_HOST_ARTIFACTS_DIR}
-MN_HOST_BLOB_STORE_DIR=${MN_HOST_BLOB_STORE_DIR}
-MN_HOST_SHARED_STORAGE_ROOT=${MN_HOST_SHARED_STORAGE_ROOT}
-MN_SYNCTHING_ENABLED=${MN_SYNCTHING_ENABLED}
-MN_SYNCTHING_IMAGE=${MN_SYNCTHING_IMAGE}
-MN_SYNCTHING_GUI_PORT=${MN_SYNCTHING_GUI_PORT}
-MN_SYNCTHING_SYNC_PORT=${MN_SYNCTHING_SYNC_PORT}
-MN_SYNCTHING_RESCAN_INTERVAL_SECONDS=${MN_SYNCTHING_RESCAN_INTERVAL_SECONDS}
-MN_BLUEPRINT_PYTHON_ENVS_DIR=${MN_BLUEPRINT_PYTHON_ENVS_DIR}
-MN_HOST_OPENSHELL_CONFIG_DIR=${MN_HOST_OPENSHELL_CONFIG_DIR}
-MN_HOST_OPENSHELL_STATE_DIR=${MN_HOST_OPENSHELL_STATE_DIR}
-MN_MEMBRANE_SOURCE_MODE=$(mn_selected_membrane_source_mode)
-ENGINE_IMAGE=${membrane_engine_image}
-MN_MEMBRANE_ENGINE_IMAGE=${membrane_engine_image}
-MN_MEMBRANE_ENGINE_IMAGE_TAG=${membrane_engine_tag}
-MN_REDIS_IMAGE=${MN_REDIS_IMAGE:-$MN_DEFAULT_REDIS_IMAGE}
-MN_CONTEXT_AUTH_TOKEN=${context_auth_token}
-MN_CONTEXT_MODEL_COMPRESSION_ENABLED=true
-MN_CONTEXT_OBSERVABILITY=${MN_CONTEXT_OBSERVABILITY:-false}
-MN_CONTEXT_TOKEN_COUNTER_FACTORY=${MN_CONTEXT_TOKEN_COUNTER_FACTORY:-}
-MN_LLM_MODEL_RUNNER_MODEL=${MN_LLM_MODEL_RUNNER_MODEL:-$MN_DEFAULT_LLM_MODEL_RUNNER_MODEL}
-MN_GRPC_BIND_HOST=${MN_GRPC_BIND_HOST:-127.0.0.1}
-MN_GRPC_PORT=${MN_GRPC_PORT:-55051}
-MN_GRPC_TARGET=${MN_GRPC_TARGET:-localhost:${MN_GRPC_PORT:-55051}}
-MN_GRPC_ADVERTISE_PORT=${MN_GRPC_ADVERTISE_PORT:-${MN_GRPC_PORT:-55051}}
-MN_NATIVE_SDK_GRPC_HOST=${MN_NATIVE_SDK_GRPC_HOST:-0.0.0.0}
-MN_NATIVE_SDK_GRPC_PORT=${MN_NATIVE_SDK_GRPC_PORT:-55052}
-MN_NATIVE_SDK_GRPC_ADVERTISE_HOST=${MN_NATIVE_SDK_GRPC_ADVERTISE_HOST:-${MN_NETWORK_ADVERTISE_HOST:-}}
-MN_NATIVE_SDK_GRPC_ADVERTISE_PORT=${MN_NATIVE_SDK_GRPC_ADVERTISE_PORT:-${MN_NATIVE_SDK_GRPC_PORT:-55052}}
-MN_NATIVE_SDK_GRPC_TARGET=${MN_NATIVE_SDK_GRPC_TARGET:-mn-native-sdk-grpc:55052}
-MN_RESOURCE_GC_ENABLED=${MN_RESOURCE_GC_ENABLED:-true}
-MN_RESOURCE_GC_INTERVAL_SECONDS=${MN_RESOURCE_GC_INTERVAL_SECONDS:-1800}
-MN_RESOURCE_GC_ORPHAN_GRACE_SECONDS=${MN_RESOURCE_GC_ORPHAN_GRACE_SECONDS:-3600}
-MN_RESOURCE_GC_BATCH_SIZE=${MN_RESOURCE_GC_BATCH_SIZE:-100}
-MN_DOCKER_WORKER_IMAGE_CACHE_TTL_SECONDS=${MN_DOCKER_WORKER_IMAGE_CACHE_TTL_SECONDS:-604800}
-MN_DOCKER_WORKER_IMAGE_CACHE_MAX_BYTES=${MN_DOCKER_WORKER_IMAGE_CACHE_MAX_BYTES:-21474836480}
-MN_NATIVE_SDK_GRPC_PROXY_PORT=${MN_NATIVE_SDK_GRPC_PROXY_PORT:-${MN_NATIVE_SDK_GRPC_PORT:-55052}}
-MN_NATIVE_SDK_GRPC_PROXY_TARGET_HOST=${MN_NATIVE_SDK_GRPC_PROXY_TARGET_HOST:-host.docker.internal}
-MN_NATIVE_SDK_GRPC_PROXY_TARGET_PORT=${MN_NATIVE_SDK_GRPC_PROXY_TARGET_PORT:-${MN_NATIVE_SDK_GRPC_PORT:-55052}}
-MN_LITELLM_GATEWAY_BIND_HOST=${litellm_gateway_bind_host}
-MN_LITELLM_GATEWAY_PORT=${MN_LITELLM_GATEWAY_PORT:-4000}
-MN_LITELLM_GATEWAY_INTERNAL_API_BASE=${MN_LITELLM_GATEWAY_INTERNAL_API_BASE:-http://mn-litellm-proxy:4000/v1}
-MN_API_HOST=${api_host}
-MN_API_PORT=${MN_API_PORT:-54001}
-MN_DIST_PORT=${MN_DIST_PORT:-54370}
-MN_WEB_UI_HOST=${MN_WEB_UI_HOST:-localhost}
-MN_WEB_UI_PORT=${MN_WEB_UI_PORT:-55173}
-MN_WEB_UI_BIND_HOST=${MN_WEB_UI_BIND_HOST:-127.0.0.1}
-MN_WEB_UI_IMAGE=${MN_WEB_UI_IMAGE:-$MN_DEFAULT_WEB_UI_IMAGE}
-MN_WEB_UI_NPM_REGISTRY=${MN_WEB_UI_NPM_REGISTRY:-https://${MN_GAR_LOCATION:-$MN_DEFAULT_PYTHON_GAR_LOCATION}-npm.pkg.dev/${MN_GAR_PROJECT:-$MN_DEFAULT_CORE_GAR_PROJECT}/${MN_GAR_NPM_REPOSITORY:-$MN_DEFAULT_WEB_UI_GAR_NPM_REPOSITORY}/}
-MN_WEB_UI_SOURCE_MODE=${MN_WEB_UI_SOURCE_MODE}
-MN_WEB_UI_SOURCE_MOUNT=${MN_WEB_UI_SOURCE_MOUNT}
-MN_WEB_UI_PACKAGE_VERSION=${MN_WEB_UI_PACKAGE_VERSION}
-MN_WEB_UI_API_HOST=${MN_WEB_UI_API_HOST:-host.docker.internal}
-MN_BLUEPRINT_WEB_UI_BIND_HOST=${MN_BLUEPRINT_WEB_UI_BIND_HOST:-0.0.0.0}
-MN_BLUEPRINT_WEB_UI_PUBLIC_HOST=${MN_BLUEPRINT_WEB_UI_PUBLIC_HOST:-localhost}
-${runtime_port_settings}
-MN_BLUEPRINT_WEB_UI_PORT_ALLOCATION_MODE=${MN_BLUEPRINT_WEB_UI_PORT_ALLOCATION_MODE:-prepublished}
-MN_ENV=${MN_ENV:-prod}
-MN_USE_LOCAL_SKILLS=${MN_USE_LOCAL_SKILLS}
-MN_BLUEPRINT_SOURCE=${MN_BLUEPRINT_SOURCE:-github}
-MN_BLUEPRINT_REPO=${MN_BLUEPRINT_REPO:-https://github.com/MirrorNeuronLab/mn-blueprints.git}
-MN_BLUEPRINT_LOCAL=${MN_BLUEPRINT_LOCAL:-}
-MN_WORKSPACE_ROOT=${MN_WORKSPACE_ROOT:-}
-MN_CONNECT_URL=${MN_CONNECT_URL:-}
-MN_AGENTS_ROOT=${runtime_agents_root}
-MN_SKILLS_ROOT=${runtime_skills_root}
-MN_PACKAGE_INDEX_FILE=${runtime_package_index}
-MN_PIP_INDEX_URL=${MN_PIP_INDEX_URL:-${MN_PYTHON_INDEX_URL:-${MN_DEFAULT_PIP_INDEX_URL}}}
-MN_PIP_EXTRA_INDEX_URL=${MN_PIP_EXTRA_INDEX_URL:-${MN_PYTHON_EXTRA_INDEX_URL:-https://pypi.org/simple}}
-MN_RUNTIME_MODULE_VERSION=${MN_RUNTIME_MODULE_VERSION:-${MN_PACKAGE_VERSION:-}}
-MN_CONTEXT_MEMORY_ENABLED=${context_memory_enabled}
-OTTERDESK_CONTEXT_MEMORY_ENABLED=${otterdesk_context_memory_enabled}
-MN_RUNS_ROOT=${MN_RUNS_ROOT:-}
-MN_DOCKER_NETWORK_MODE=${MN_DOCKER_NETWORK_MODE:-bridge}
-MN_DOCKER_NETWORK_NAME=${network_name}
-MN_DOCKER_NETWORK_EXTERNAL=${network_external}
-MN_DOCKER_NETWORK_DRIVER=${MN_DOCKER_NETWORK_DRIVER:-bridge}
-MN_DOCKER_NETWORK_ATTACHABLE=${MN_DOCKER_NETWORK_ATTACHABLE:-false}
-MN_DOCKER_WORKER_ENABLED=${MN_DOCKER_WORKER_ENABLED:-1}
-MN_NODE_ALIAS=${MN_NODE_ALIAS:-}
-MN_NODE_NAME=${MN_NODE_NAME:-}
-MN_NODE_ROLE=${MN_NODE_ROLE:-runtime}
-MN_CLUSTER_NODES=${MN_CLUSTER_NODES:-}
-MN_NETWORK_JOIN_TOKEN=${network_token}
-MN_REDIS_PASSWORD=${redis_password}
-MN_REDIS_URL=${MN_REDIS_URL:-redis://:${redis_password}@redis:6379/0}
-MN_REDIS_HA_MODE=${MN_REDIS_HA_MODE:-single}
-MN_REDIS_SENTINELS=${MN_REDIS_SENTINELS:-}
-MN_REDIS_SENTINEL_MASTER=${MN_REDIS_SENTINEL_MASTER:-mirror-neuron}
-MN_REDIS_SENTINEL_HOST_MAP=${MN_REDIS_SENTINEL_HOST_MAP:-}
-MN_REDIS_DB=${MN_REDIS_DB:-0}
-MN_REDIS_USERNAME=${MN_REDIS_USERNAME:-}
-MN_REDIS_SENTINEL_USERNAME=${MN_REDIS_SENTINEL_USERNAME:-}
-MN_REDIS_SENTINEL_PASSWORD=${MN_REDIS_SENTINEL_PASSWORD:-${redis_password}}
-MN_REDIS_WAIT_REPLICAS=${MN_REDIS_WAIT_REPLICAS:-0}
-MN_REDIS_WAIT_TIMEOUT_MS=${MN_REDIS_WAIT_TIMEOUT_MS:-100}
-MN_REDIS_RECONNECT_ATTEMPTS=${MN_REDIS_RECONNECT_ATTEMPTS:-10}
-MN_REDIS_RECONNECT_BACKOFF_MS=${MN_REDIS_RECONNECT_BACKOFF_MS:-250}
-MN_REDIS_RECONNECT_MAX_BACKOFF_MS=${MN_REDIS_RECONNECT_MAX_BACKOFF_MS:-2000}
-ERL_EPMD_ADDRESS=${ERL_EPMD_ADDRESS:-0.0.0.0}
-ERL_AFLAGS=${ERL_AFLAGS:--kernel inet_dist_listen_min ${MN_DIST_PORT:-54370} inet_dist_listen_max ${MN_DIST_PORT:-54370}}
-OPENSHELL_GATEWAY_PORT=${OPENSHELL_GATEWAY_PORT:-58080}
-OPENSHELL_GATEWAY_ENDPOINT=${openshell_gateway_endpoint}
-OPENSHELL_GATEWAY_BIND_HOST=${openshell_gateway_bind_host}
-OPENSHELL_GATEWAY_USER=${OPENSHELL_GATEWAY_USER}
-OPENSHELL_GATEWAY_DOCKER_GROUP=${OPENSHELL_GATEWAY_DOCKER_GROUP}
-OPENSHELL_GATEWAY_IMAGE=${OPENSHELL_GATEWAY_IMAGE:-$MN_DEFAULT_OPENSHELL_GATEWAY_IMAGE}
-DOCKER_HOST_SOCKET=${DOCKER_HOST_SOCKET}
-COMPOSE_PARALLEL_LIMIT=${COMPOSE_PARALLEL_LIMIT:-1}
-MN_COOKIE=${mn_cookie}
-MN_GRPC_AUTH_TOKEN=${grpc_auth_token}
-MN_GRPC_ADMIN_TOKEN=${grpc_admin_token}
-EOF
-    chmod 600 "$RUNTIME_COMPOSE_ENV" 2>/dev/null || true
-  }
-
-  function runtime_compose() {
-    local status
-    if command -v docker-compose >/dev/null 2>&1; then
-      if COMPOSE_PARALLEL_LIMIT="${COMPOSE_PARALLEL_LIMIT:-1}" docker-compose --env-file "$RUNTIME_COMPOSE_ENV" -f "$RUNTIME_COMPOSE_FILE" "$@"; then
-        return 0
-      else
-        status=$?
-      fi
-    else
-      if COMPOSE_PARALLEL_LIMIT="${COMPOSE_PARALLEL_LIMIT:-1}" docker compose --env-file "$RUNTIME_COMPOSE_ENV" -f "$RUNTIME_COMPOSE_FILE" "$@"; then
-        return 0
-      else
-        status=$?
-      fi
-    fi
-    mn_report_docker_daemon_failure
-    return "$status"
-  }
-
-  function runtime_container_name_for_service() {
-    case "$1" in
-    redis) echo "mirror-neuron-redis" ;;
-    web-ui) echo "mirror-neuron-web-ui" ;;
-    openshell) echo "openshell-cluster-openshell" ;;
-    context-engine-model) echo "mirror-neuron-context-engine-model" ;;
-    membrane-context-engine) echo "mirror-neuron-context-engine" ;;
-    mirror-neuron-core) echo "mirror-neuron-core" ;;
-    *) return 1 ;;
-    esac
-  }
-
-  function remove_stale_runtime_container() {
-    local name="$1"
-    local project
-
-    if ! docker container inspect "$name" >/dev/null 2>&1; then
-      return 0
-    fi
-
-    project="$(docker container inspect -f '{{ index .Config.Labels "com.docker.compose.project" }}' "$name" 2>/dev/null || true)"
-    if [ "$project" = "mirror-neuron" ]; then
-      return 0
-    fi
-
-    docker rm -f "$name" >/dev/null 2>&1 || true
-  }
-
-  function remove_stale_runtime_containers_for_services() {
-    local service name
-    for service in "$@"; do
-      name="$(runtime_container_name_for_service "$service" || true)"
-      [ -n "$name" ] && remove_stale_runtime_container "$name"
-    done
-    return 0
-  }
-
-  function ensure_docker_model_runner() {
-    local linux_nvidia="N"
-    if mn_is_linux_nvidia_host; then
-      linux_nvidia="Y"
-    fi
-
-    if [ "$linux_nvidia" != "Y" ] && [ "${INSTALL_DOCKER_MODEL_RUNNER:-N}" != "Y" ] && [ "${MN_ENABLE_DOCKER_MODEL_RUNNER:-N}" != "Y" ]; then
-      return 0
-    fi
-
-    mn_prepare_docker_model_runner_cli
-    if ! docker model --help >/dev/null 2>&1; then
-      print_error "Docker Model Runner CLI is not available."
-      mn_print_docker_model_runner_install_hint
-      exit 1
-    fi
-
-    if [ "$linux_nvidia" = "Y" ]; then
-      mn_ensure_nvidia_llamacpp_runner
-      return 0
-    else
-      if docker model status >/dev/null 2>&1; then
-        return 0
-      fi
-
-      if mn_is_docker_desktop_host; then
-        print_warning "Docker Model Runner is not running after the Docker Desktop enable command."
-      else
-        print_warning "Docker Model Runner is not running; attempting to install and start it."
-      fi
-
-      if docker model install-runner --help >/dev/null 2>&1; then
-        docker model install-runner >/dev/null 2>&1 || true
-        docker model start-runner >/dev/null 2>&1 || true
-        if docker model status >/dev/null 2>&1; then
-          return 0
-        fi
-      fi
-    fi
-
-    print_error "Docker Model Runner is not ready."
-    mn_print_docker_model_runner_install_hint
-    exit 1
-  }
-
-  function prepare_runtime_compose_sidecars() {
-    RUNTIME_COMPOSE_SIDECARS=()
-    [ "$INSTALL_REDIS" = "Y" ] && RUNTIME_COMPOSE_SIDECARS+=("redis")
-    [ "$INSTALL_WEB_UI" = "Y" ] && RUNTIME_COMPOSE_SIDECARS+=("web-ui")
-    grep -q '^  mn-native-sdk-grpc:' "$RUNTIME_COMPOSE_FILE" 2>/dev/null && RUNTIME_COMPOSE_SIDECARS+=("mn-native-sdk-grpc")
-    grep -q '^  mn-litellm-proxy:' "$RUNTIME_COMPOSE_FILE" 2>/dev/null && RUNTIME_COMPOSE_SIDECARS+=("mn-litellm-proxy")
-    [ "$INSTALL_OPENSHELL" = "Y" ] && RUNTIME_COMPOSE_SIDECARS+=("openshell")
-    if [ "$INSTALL_CONTEXT_ENGINE" = "Y" ]; then
-      RUNTIME_COMPOSE_SIDECARS+=("membrane-context-engine")
-    fi
-    if mn_is_linux_nvidia_host; then
-      ensure_docker_model_runner
-    fi
-    if [ "${#RUNTIME_COMPOSE_SIDECARS[@]}" -gt 0 ]; then
-      remove_stale_runtime_containers_for_services context-engine-model "${RUNTIME_COMPOSE_SIDECARS[@]}"
-      ensure_docker_model_runner
-      if [ "$INSTALL_CONTEXT_ENGINE" = "Y" ]; then
-        mn_prepare_membrane_image
-      fi
-    fi
-  }
-
-  function start_runtime_compose_sidecars() {
-    prepare_runtime_compose_sidecars
-    if [ "${#RUNTIME_COMPOSE_SIDECARS[@]}" -gt 0 ]; then
-      mn_run_runtime_compose up -d --no-build "${RUNTIME_COMPOSE_SIDECARS[@]}"
-    fi
-    if [ "$INSTALL_OPENSHELL" = "Y" ]; then
-      reconcile_openshell_gateway_bind_host "${MN_DOCKER_NETWORK_NAME:-mirror-neuron-runtime}"
-      wait_for_openshell_worker_service
-    fi
-  }
-
-  EXISTING_INSTALL="N"
-  if [ "$MN_EXISTING_INSTALL" = "Y" ]; then
-    if [ "$MN_INSTALL_RESET" != "Y" ]; then
-      print_step "Refreshing the existing installation."
-    fi
-    if [ "$MN_INSTALL_RESET" = "Y" ]; then
-      REINSTALL="Y"
-    elif [ "$NON_INTERACTIVE" != "Y" ]; then
-      REINSTALL=$(ask "Reinstall the existing installation?" "$REINSTALL")
-    fi
-    if [ "$REINSTALL" = "N" ]; then
-      print_warning "Installation cancelled."
-      exit 0
-    fi
-    echo "" >&3
-    EXISTING_INSTALL="Y"
-  fi
-
-  # Interactive Prompts
-  if [ "$NON_INTERACTIVE" != "Y" ]; then
-    printf '\nChoose components. Press Enter to accept each default.\n' >&3
-    INSTALL_WEB_UI=$(ask "Install the Web UI?" "$INSTALL_WEB_UI")
-    INSTALL_REDIS=$(ask "Enable Redis?" "$INSTALL_REDIS")
-    if [ "$MN_BUILD_MEMBRANE" != "Y" ]; then
-      INSTALL_CONTEXT_ENGINE=$(ask "Enable the Membrane context engine?" "$INSTALL_CONTEXT_ENGINE")
-    fi
-    INSTALL_OPENSHELL=$(ask "Enable OpenShell sandbox workers?" "$INSTALL_OPENSHELL")
-    START_NOW=$(ask "Start the runtime after installation?" "$START_NOW")
-  fi
-  validate_selections
-
-  mn_print_install_summary
-  mn_print_stage "Checking requirements"
-  resolve_python_runtime
-  print_step "Checking dependencies"
-
-  require_cmd git
-  require_cmd curl
-  configure_github_git_auth
-  if should_install_python_packages; then
-    resolve_python_runtime
-  fi
-
-  print_step "All dependencies found or installed."
-
-  if [ "$EXISTING_INSTALL" = "Y" ]; then
-    print_step "Preparing fresh install"
-    mn_remove_existing_install_paths
-  fi
-
-  mn_print_stage "Installing components"
-  print_step "Installing MirrorNeuron Core (Docker)"
-
-  (
-    mn_remove_path_or_exit "$INSTALL_DIR/core-source" "MirrorNeuron Core source"
-    github_clone "$(core_git_url)" "$INSTALL_DIR/core-source" >/dev/null 2>&1
-    cd "$INSTALL_DIR/core-source"
-
-    if [ ! -f "Dockerfile" ]; then
-      cat <<'EOF' >Dockerfile
-FROM elixir:1.16-slim
-
-# Install system dependencies
-RUN apt-get update && apt-get install -y \
-    git \
-    make \
-    g++ \
-    libssl-dev \
-    protobuf-compiler \
-    curl \
-    python3 \
-    && rm -rf /var/lib/apt/lists/*
-
-# Install hex and rebar
-RUN mix local.rebar --force && mix local.hex --force
-
-WORKDIR /app
-
-# Copy dependency files and fetch deps
-COPY mix.exs mix.lock ./
-RUN mix deps.get
-
-# Copy the rest of the application
-COPY . .
-
-# Compile the application
-RUN mix compile
-
-EXPOSE 55051
-
-# Set the default command
-CMD ["mix", "run", "--no-halt"]
-EOF
-    fi
-
-    DOCKER_BUILDKIT="${DOCKER_BUILDKIT:-1}" mn_run_docker_build -t mirror-neuron-core .
-  ) &
-  spinner $! "Cloning and building Core (Docker image mirror-neuron-core)"
-  write_runtime_compose_files
-
-  if should_install_python_packages; then
-    print_step "Installing selected Python components from GitHub"
-    (
-      "$MN_PYTHON_BIN" -m venv "$VENV_DIR" >/dev/null 2>&1
-      run_quiet "pip-upgrade" "$VENV_DIR/bin/pip" install --upgrade pip
-      if [ "$INSTALL_PYTHON_SDK" = "Y" ]; then
-        local -a sdk_requirements=("mirrorneuron-python-sdk @ git+https://github.com/MirrorNeuronLab/mn-python-sdk.git$(github_ref_suffix)")
-        local package_name package_path package_extras component_rows
-        component_rows="$(mn_sdk_component_rows)" || return 1
-        while IFS=$'\t' read -r package_name package_path package_extras; do
-          [ -n "$package_name" ] || continue
-          sdk_requirements+=("${package_name}${package_extras} @ git+https://github.com/MirrorNeuronLab/mn-python-sdk.git$(github_ref_suffix)#subdirectory=${package_path#mn-python-sdk/}")
-        done <<<"$component_rows"
-        run_quiet "install-mn-python-sdk-github" "$VENV_DIR/bin/pip" install "${sdk_requirements[@]}"
-      fi
-      if [ "$INSTALL_CLI" = "Y" ]; then
-        run_quiet "install-mn-cli-github" "$VENV_DIR/bin/pip" install "git+https://github.com/MirrorNeuronLab/mn-cli.git$(github_ref_suffix)"
-      fi
-      run_quiet "install-mn-runtime-github" "$VENV_DIR/bin/pip" install "mirrorneuron-runtime @ git+https://github.com/MirrorNeuronLab/mn-python-sdk.git$(github_ref_suffix)#subdirectory=packages/runtime"
-      if [ "$INSTALL_API" = "Y" ]; then
-        run_quiet "install-mn-api-github" "$VENV_DIR/bin/pip" install "git+https://github.com/MirrorNeuronLab/mn-api.git$(github_ref_suffix)"
-      fi
-      if [ "$INSTALL_CONTEXT_ENGINE" = "Y" ]; then
-        run_quiet "install-membrane-python-sdk-github" "$VENV_DIR/bin/pip" install "mirrorneuron-membrane-python-sdk @ git+$(context_engine_git_url)$(github_ref_suffix)#subdirectory=mn-context-engine-python-sdk"
-      fi
-    ) &
-    spinner $! "Setting up virtualenv and installing Python packages"
-  else
-    print_step "Python component installation disabled by selection."
-  fi
-
-  function require_github_command_targets() {
-    local missing="N"
-    if [ "$INSTALL_CLI" = "Y" ] && [ ! -x "$VENV_DIR/bin/mn" ]; then
-      print_error "Expected executable mn CLI target was not created: $VENV_DIR/bin/mn"
-      missing="Y"
-    fi
-    if [ "$INSTALL_API" = "Y" ] && [ ! -x "$VENV_DIR/bin/mn-api" ]; then
-      print_error "Expected executable mn-api target was not created: $VENV_DIR/bin/mn-api"
-      missing="Y"
-    fi
-    if [ "$missing" = "Y" ]; then
-      print_error "GitHub Python install did not produce the required command targets; command symlinks were not created."
-      exit 1
-    fi
-  }
-
-  if [ "$INSTALL_WEB_UI" = "Y" ]; then
-    print_step "Preparing Web UI source for Docker Compose"
-    if [ -z "${INSTALL_VERSION:-}" ] && [ -n "$SOURCE_WORKSPACE" ] && [ -d "$SOURCE_WORKSPACE/mn-web-ui" ]; then
-      print_detail "Using local Web UI source: $SOURCE_WORKSPACE/mn-web-ui"
-    fi
-    (
-      UI_DIR="${INSTALL_DIR}/webui"
-      if [ -z "${INSTALL_VERSION:-}" ] && [ -n "$SOURCE_WORKSPACE" ] && [ -d "$SOURCE_WORKSPACE/mn-web-ui" ]; then
-        rm -rf "$UI_DIR"
-        ln -s "$SOURCE_WORKSPACE/mn-web-ui" "$UI_DIR"
-      elif [ -d "$UI_DIR" ]; then
-        cd "$UI_DIR"
-        github_checkout_existing
-      else
-        run_quiet "web-ui-git-clone" github_clone https://github.com/MirrorNeuronLab/mn-web-ui.git "$UI_DIR"
-      fi
-    ) &
-    spinner $! "Preparing Web UI source"
-  fi
-
-  mn_configure_installed_runtime
-  mn_print_stage "Configuring commands and services"
-  if [ "$INSTALL_REDIS" = "Y" ] || [ "$INSTALL_CONTEXT_ENGINE" = "Y" ] || [ "$INSTALL_OPENSHELL" = "Y" ] || [ "$INSTALL_WEB_UI" = "Y" ]; then
-    if [ "$START_NOW" = "Y" ]; then
-      prepare_runtime_compose_sidecars
-      print_detail "Docker services are prepared; automatic startup uses the installed runtime lifecycle entry point."
-    else
-      if [ "$INSTALL_CONTEXT_ENGINE" = "Y" ]; then
-        mn_prepare_membrane_image
-      fi
-      print_detail "Services are configured and remain stopped (--no-start)."
-    fi
-  fi
-
-  if [ "$INSTALL_CLI" = "Y" ] || [ "$INSTALL_API" = "Y" ]; then
-    print_step "Creating command symlinks"
-    require_github_command_targets
-    mkdir -p "$BIN_DIR" "$INSTALL_DIR"
-    if [ "$INSTALL_CLI" = "Y" ]; then
-      rm -f "$BIN_DIR/mn" "$INSTALL_DIR/mn"
-      ln -s "$VENV_DIR/bin/mn" "$BIN_DIR/mn"
-      ln -s "$VENV_DIR/bin/mn" "$INSTALL_DIR/mn"
-    fi
-    if [ "$INSTALL_API" = "Y" ]; then
-      rm -f "$BIN_DIR/mn-api"
-      ln -s "$VENV_DIR/bin/mn-api" "$BIN_DIR/mn-api"
-    fi
-    print_detail "Command links: ${BIN_DIR}"
-  else
-    print_step "Command links disabled because CLI/API are not selected."
-  fi
-
-  if [ "$INSTALL_CLI" = "Y" ]; then
-    print_detail "CLI: mn"
-  fi
-  if [ "$INSTALL_API" = "Y" ]; then
-    print_detail "API: mn-api"
-  fi
-  if [ "$INSTALL_CONTEXT_ENGINE" = "Y" ]; then
-    print_detail "Membrane endpoint: ${MN_CONTEXT_ADDR:-localhost:50052}"
-  fi
-
-  function shell_escape_value() {
-    printf '%q' "$1"
-  }
-
-  function ensure_shell_profile_exports() {
-    mn_write_shell_environment
-  }
-
-  ensure_shell_profile_exports
-
-  if [ "$START_NOW" = "Y" ]; then
-    mn_print_stage "Starting MirrorNeuron services"
-    mn_prepare_openshell_gateway_for_start
-    mn_run_runtime_start_command "$BIN_DIR/mn-runtime" start || return 1
-    if [ "$INSTALL_OPENSHELL" = "Y" ]; then
-      wait_for_openshell_worker_service
-    fi
-    print_step "MirrorNeuron services are running."
-  fi
-
-  mn_print_install_complete
-}
-
-run_install_local() {
-  #!/usr/bin/env bash
-
-  set -euo pipefail
-
-  # Keep installer output visible even when a subcommand redirects stdout/stderr.
-  exec 3>&1
-
-  SCRIPT_DIR="$(mn_script_dir)"
-  WORKSPACE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-
-  INSTALL_DIR="${MN_HOME:-${HOME}/.mn}"
-  BIN_DIR="${INSTALL_DIR}/bin"
-  VENV_DIR="${INSTALL_DIR}/venv"
-  UI_LINK_DIR="${INSTALL_DIR}/webui"
-  RUNTIME_COMPOSE_TEMPLATE="${SCRIPT_DIR}/docker-compose.yml"
-  RUNTIME_COMPOSE_FILE="${INSTALL_DIR}/docker-compose.yml"
-  RUNTIME_COMPOSE_ENV="${INSTALL_DIR}/docker-compose.env"
-
-  CORE_DIR="${WORKSPACE_DIR}/MirrorNeuron"
-  CLI_DIR="${WORKSPACE_DIR}/mn-cli"
-  API_DIR="${WORKSPACE_DIR}/mn-api"
-  PY_SDK_DIR="${WORKSPACE_DIR}/mn-python-sdk"
-  WEB_UI_DIR="${WORKSPACE_DIR}/mn-web-ui"
-  MN_WEB_UI_SOURCE_MODE="${MN_WEB_UI_SOURCE_MODE:-source}"
-  MN_WEB_UI_SOURCE_MOUNT="${MN_WEB_UI_SOURCE_MOUNT:-${WEB_UI_DIR}}"
-  MN_WEB_UI_PACKAGE_VERSION="${MN_WEB_UI_PACKAGE_VERSION:-${MN_DEFAULT_WEB_UI_VERSION#v}}"
-  SKILLS_DIR="${WORKSPACE_DIR}/mn-skills"
-  AGENTS_DIR="${WORKSPACE_DIR}/mn-agents"
-  BLUEPRINTS_DIR="${WORKSPACE_DIR}/mn-blueprints"
-  DOCS_DIR="${WORKSPACE_DIR}/mn-docs"
-  SYSTEM_TESTS_DIR="${WORKSPACE_DIR}/mn-system-tests"
-  MEMBRANE_DIR="${WORKSPACE_DIR}/Membrane"
-  MN_MEMBRANE_SOURCE_MODE="${MN_MEMBRANE_SOURCE_MODE:-image}"
-  MN_HOST_HOME_DIR="${MN_HOST_HOME_DIR:-${MN_HOST_MN_DIR:-${INSTALL_DIR}}}"
-  MN_AGENTS_ROOT="${MN_AGENTS_ROOT:-}"
-  MN_HOST_ARTIFACTS_DIR="${MN_HOST_ARTIFACTS_DIR:-${MN_HOST_HOME_DIR}/runs}"
-  MN_HOST_BLOB_STORE_DIR="${MN_HOST_BLOB_STORE_DIR:-${MN_HOST_HOME_DIR}/blobs}"
-  MN_HOST_SHARED_STORAGE_ROOT="${MN_HOST_SHARED_STORAGE_ROOT:-${MN_HOST_SHARED_ARTIFACT_ROOT:-${MN_HOST_HOME_DIR}/shared}}"
-  MN_SYNCTHING_ENABLED="${MN_SYNCTHING_ENABLED:-auto}"
-  MN_SYNCTHING_IMAGE="${MN_SYNCTHING_IMAGE:-$MN_DEFAULT_SYNCTHING_IMAGE}"
-  MN_SYNCTHING_GUI_PORT="${MN_SYNCTHING_GUI_PORT:-58384}"
-  MN_SYNCTHING_SYNC_PORT="${MN_SYNCTHING_SYNC_PORT:-22000}"
-  MN_SYNCTHING_RESCAN_INTERVAL_SECONDS="${MN_SYNCTHING_RESCAN_INTERVAL_SECONDS:-3600}"
-  MN_BLUEPRINT_PYTHON_ENVS_DIR="${MN_BLUEPRINT_PYTHON_ENVS_DIR:-}"
-  MN_HOST_OPENSHELL_CONFIG_DIR="${OPENSHELL_CONTAINER_CONFIG_DIR:-${INSTALL_DIR}/.config/openshell-mirror-neuron}"
-  MN_HOST_OPENSHELL_STATE_DIR="${MN_HOST_OPENSHELL_STATE_DIR:-${INSTALL_DIR}/openshell-state}"
-  OPENSHELL_GATEWAY_USER="${OPENSHELL_GATEWAY_USER:-$(id -u):$(id -g)}"
-  MN_DYNAMIC_REDIS_PORT_START="${MN_DYNAMIC_REDIS_PORT_START:-56379}"
-  MN_DYNAMIC_REDIS_PORT_END="${MN_DYNAMIC_REDIS_PORT_END:-56478}"
-  MN_PYTHON_BIN=""
-  MN_MANAGED_PYTHON="${MN_MANAGED_PYTHON:-1}"
-  MN_MANAGED_PYTHON_VERSION="${MN_MANAGED_PYTHON_VERSION:-$MN_DEFAULT_MANAGED_PYTHON_VERSION}"
-  MN_MANAGED_PYTHON_ROOT="${MN_MANAGED_PYTHON_DIR:-${MN_HOME:-${HOME}/.mn}/python}"
-  MN_UV_ROOT="${MN_UV_DIR:-${MN_HOME:-${HOME}/.mn}/uv}"
-  MN_UV_BIN=""
-
-  INSTALL_WEB_UI="Y"
-  INSTALL_REDIS="Y"
-  INSTALL_CONTEXT_ENGINE="Y"
-  INSTALL_OPENSHELL="Y"
-  INSTALL_SKILLS="Y"
-  START_NOW="Y"
-  NON_INTERACTIVE="Y"
-
-  function run_quiet() {
-    local label="$1"
-    shift
-    local log_dir="${TMPDIR:-/tmp}/mirror_neuron_install"
-    mkdir -p "$log_dir"
-    local log_file="${log_dir}/${label//[^A-Za-z0-9_.-]/_}.$$.log"
-
-    if ! "$@" >"$log_file" 2>&1; then
-      print_error "$label failed. Details: $log_file"
-      if [ "$MN_INSTALL_VERBOSE" = "Y" ]; then
-        tail -n 20 "$log_file" >&3 2>/dev/null || true
-      else
-        printf '  Re-run with --verbose to show the last log lines.\n' >&3
-      fi
-      exit 1
-    fi
-  }
-
-  function python_version() {
-    "$1" -c 'import sys; print(".".join(str(part) for part in sys.version_info[:3]))' 2>/dev/null
-  }
-
-  function python_is_supported() {
-    "$1" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)' >/dev/null 2>&1
-  }
-
-  function python_minor_version() {
-    "$1" -c 'import sys; print(".".join(str(part) for part in sys.version_info[:2]))' 2>/dev/null
-  }
-
-  function python_is_selected_minor() {
-    [ "$(python_minor_version "$1" || true)" = "$MN_MANAGED_PYTHON_VERSION" ]
-  }
-
-  function curl_github() {
-    local token="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
-    if [ -n "$token" ]; then
-      curl -H "Authorization: Bearer $token" "$@"
-    else
-      curl "$@"
-    fi
-  }
-
-  function managed_python_enabled() {
-    case "$MN_MANAGED_PYTHON" in
-    0 | false | FALSE | False | no | NO | No | n | N) return 1 ;;
-    *) return 0 ;;
-    esac
-  }
-
-  function validate_managed_python_version() {
-    if [[ ! "$MN_MANAGED_PYTHON_VERSION" =~ ^[0-9]+[.][0-9]+$ ]]; then
-      print_error "MN_MANAGED_PYTHON_VERSION must be a Python minor version like 3.12."
-      exit 1
-    fi
-  }
-
-  function install_uv() {
-    local os uv_bin_dir installer
-    os="$(uname -s)"
-
-    case "$os" in
-    Darwin | Linux) ;;
-    *)
-      print_error "Unsupported platform for uv-managed Python: ${os}."
-      print_error "Set MN_PYTHON=/path/to/python${MN_MANAGED_PYTHON_VERSION} and rerun."
-      exit 1
-      ;;
-    esac
-
-    if ! command -v curl >/dev/null 2>&1; then
-      print_error "'curl' is required to install uv."
-      exit 1
-    fi
-
-    uv_bin_dir="${MN_UV_ROOT}/bin"
-    installer="$(mktemp "${TMPDIR:-/tmp}/mn-uv-install.XXXXXX")"
-    mkdir -p "$uv_bin_dir"
-
-    print_step "Installing uv for private Python management"
-    if ! curl_github -fsSL "https://astral.sh/uv/install.sh" -o "$installer"; then
-      rm -f "$installer"
-      print_error "Could not download the uv installer."
-      print_error "Install uv manually or set MN_PYTHON=/path/to/python${MN_MANAGED_PYTHON_VERSION}."
-      exit 1
-    fi
-
-    if ! mn_run_uv_installer "$installer" "$uv_bin_dir" >/dev/null 2>&1; then
-      rm -f "$installer"
-      print_error "Could not install uv."
-      print_error "Install uv manually or set MN_PYTHON=/path/to/python${MN_MANAGED_PYTHON_VERSION}."
-      exit 1
-    fi
-    rm -f "$installer"
-
-    MN_UV_BIN="$uv_bin_dir/uv"
-    if [ ! -x "$MN_UV_BIN" ]; then
-      print_error "uv installer did not create $MN_UV_BIN."
-      exit 1
-    fi
-
-    print_detail "Installed uv at $MN_UV_BIN."
-  }
-
-  function resolve_uv() {
-    if [ -n "$MN_UV_BIN" ]; then
-      return
-    fi
-
-    MN_UV_BIN="$(command -v uv 2>/dev/null || true)"
-    if [ -n "$MN_UV_BIN" ]; then
-      return
-    fi
-
-    MN_UV_BIN="${MN_UV_ROOT}/bin/uv"
-    if [ -x "$MN_UV_BIN" ]; then
-      return
-    fi
-
-    install_uv
-  }
-
-  function managed_python_is_expected() {
-    local python_bin="$1"
-    [ -x "$python_bin" ] &&
-      python_is_supported "$python_bin" &&
-      [ "$(python_minor_version "$python_bin" || true)" = "$MN_MANAGED_PYTHON_VERSION" ]
-  }
-
-  function find_uv_managed_python() {
-    UV_PYTHON_INSTALL_DIR="$MN_MANAGED_PYTHON_ROOT" \
-      UV_CACHE_DIR="${MN_UV_ROOT}/cache" \
-      "$MN_UV_BIN" python find --managed-python --no-python-downloads "$MN_MANAGED_PYTHON_VERSION" 2>/dev/null || true
-  }
-
-  function install_managed_python() {
-    validate_managed_python_version
-
-    local managed_bin
-
-    print_step "Resolving private Python ${MN_MANAGED_PYTHON_VERSION} runtime with uv"
-    print_step "Installing private Python ${MN_MANAGED_PYTHON_VERSION} under ${MN_MANAGED_PYTHON_ROOT}."
-    resolve_uv
-
-    managed_bin="$(find_uv_managed_python)"
-    if ! managed_python_is_expected "$managed_bin"; then
-      run_quiet "uv-python-install" env \
-        "UV_PYTHON_INSTALL_DIR=$MN_MANAGED_PYTHON_ROOT" \
-        "UV_CACHE_DIR=${MN_UV_ROOT}/cache" \
-        "UV_NO_PROGRESS=1" \
-        "$MN_UV_BIN" python install "$MN_MANAGED_PYTHON_VERSION"
-      managed_bin="$(find_uv_managed_python)"
-    fi
-    if [ -z "$managed_bin" ]; then
-      managed_bin="$(find "$MN_MANAGED_PYTHON_ROOT" -path '*/bin/python3' -print | head -n 1 || true)"
-    fi
-
-    if ! managed_python_is_expected "$managed_bin"; then
-      print_error "Managed Python install did not produce Python ${MN_MANAGED_PYTHON_VERSION} at ${managed_bin}."
-      exit 1
-    fi
-
-    MN_PYTHON_BIN="$(mn_base_python_executable "$managed_bin")" || {
-      print_error "Could not resolve a stable base Python interpreter from $managed_bin."
-      exit 1
-    }
-    print_detail "Using uv-managed Python $(python_version "$managed_bin") at $managed_bin."
-  }
-
-  function print_python_requirement_error() {
-    local selected="${1:-}"
-    local version=""
-
-    print_error "MirrorNeuron Python components require Python ${MN_MANAGED_PYTHON_VERSION}.x by default."
-    if [ -n "$selected" ]; then
-      version="$(python_version "$selected" || true)"
-      if [ -n "$version" ]; then
-        print_error "Selected Python '$selected' is version $version."
-      else
-        print_error "Selected Python '$selected' could not be run."
-      fi
-    fi
-    print_error "Install Python ${MN_MANAGED_PYTHON_VERSION}.x yourself, or allow the uv-managed private runtime fallback."
-    print_error "You can also rerun with: MN_PYTHON=/opt/homebrew/bin/python${MN_MANAGED_PYTHON_VERSION} ./$(basename "$0")"
-  }
-
-  function resolve_python_runtime() {
-    local candidate resolved
-    local candidates=()
-
-    if [ -n "$MN_PYTHON_BIN" ]; then
-      return
-    fi
-
-    if [ -n "${MN_PYTHON:-}" ]; then
-      candidates+=("$MN_PYTHON")
-    else
-      candidates+=("python${MN_MANAGED_PYTHON_VERSION}" python3 python)
-    fi
-
-    for candidate in "${candidates[@]}"; do
-      resolved="$(command -v "$candidate" 2>/dev/null || true)"
-      if [ -z "$resolved" ]; then
-        if [ -n "${MN_PYTHON:-}" ]; then
-          print_python_requirement_error "$candidate"
-          exit 1
-        fi
-        continue
-      fi
-      if python_is_supported "$resolved" && python_is_selected_minor "$resolved"; then
-        MN_PYTHON_BIN="$(mn_base_python_executable "$resolved")" || {
-          print_error "Could not resolve a stable base Python interpreter from $resolved."
-          exit 1
-        }
-        print_detail "Using Python $(python_version "$MN_PYTHON_BIN") at $MN_PYTHON_BIN."
-        return
-      fi
-      if [ -n "${MN_PYTHON:-}" ]; then
-        print_python_requirement_error "$resolved"
-        exit 1
-      fi
-    done
-
-    resolved="$(command -v "python${MN_MANAGED_PYTHON_VERSION}" 2>/dev/null || true)"
-    if managed_python_enabled; then
-      install_managed_python
-      return
-    fi
-
-    print_warning "Managed Python fallback is disabled."
-    print_python_requirement_error "$resolved"
-    exit 1
-  }
-
-  function usage() {
-    cat >&3 <<EOF
-Usage: ./install.sh --mode local [options]
-
-Installs MirrorNeuron from local sibling folders under:
-  ${WORKSPACE_DIR}
-
-Options:
-  --yes                 Run non-interactively with defaults. This is the default.
-  --interactive         Ask each install question before proceeding.
-  --reset               Permanently clear runtime data first; requires typing YES.
-  -v, --verbose         Show installation details and command paths.
-  --web-ui              Enable the local-source Web UI Compose service.
-  --no-web-ui           Skip the local-source Web UI Compose service.
-  --redis               Enable Redis Docker setup.
-  --no-redis            Skip Redis Docker setup.
-  --context-engine      Install/start Membrane context engine.
-  --no-context-engine   Skip Membrane context engine setup.
-  --build-membrane      Build local Membrane source instead of pulling GAR.
-                        Override source location with MN_MEMBRANE_DIR.
-  --openshell           Install/start OpenShell gateway for sandbox workers.
-  --no-openshell        Skip OpenShell gateway setup.
-  --syncthing / --no-syncthing
-                        Enable or skip Syncthing shared-storage replication.
-  --no-skills           Skip optional packages under mn-skills. Skills required
-                        by local runtime packages are still installed locally.
-  --start               Start MirrorNeuron after install.
-  --no-start            Skip starting MirrorNeuron after install.
-  --python PATH         Same as MN_PYTHON. Must match Python ${MN_MANAGED_PYTHON_VERSION}.x.
-  --no-managed-python   Do not use uv to install a private Python runtime.
-  MN_PYTHON=/path       Use a specific Python ${MN_MANAGED_PYTHON_VERSION}.x interpreter.
-  MN_HOME=/path         Override the runtime state directory. Defaults to ${HOME}/.mn.
-  MN_AGENTS_ROOT=/path  Override the local agent template catalog. Defaults to ${WORKSPACE_DIR}/mn-agents.
-  MN_MANAGED_PYTHON=0   Disable uv-managed private Python fallback.
-  -h, --help            Show this help.
-EOF
-  }
-
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-    --yes | -y) NON_INTERACTIVE="Y" ;;
-    --interactive) NON_INTERACTIVE="N" ;;
-    --web-ui) INSTALL_WEB_UI="Y" ;;
-    --no-web-ui) INSTALL_WEB_UI="N" ;;
-    --redis) INSTALL_REDIS="Y" ;;
-    --no-redis) INSTALL_REDIS="N" ;;
-    --context-engine) INSTALL_CONTEXT_ENGINE="Y" ;;
-    --no-context-engine) INSTALL_CONTEXT_ENGINE="N" ;;
-    --openshell) INSTALL_OPENSHELL="Y" ;;
-    --no-openshell) INSTALL_OPENSHELL="N" ;;
-    --no-skills) INSTALL_SKILLS="N" ;;
-    --syncthing) MN_SYNCTHING_ENABLED="auto" ;;
-    --no-syncthing) MN_SYNCTHING_ENABLED="0" ;;
-    --start) START_NOW="Y" ;;
-    --no-start) START_NOW="N" ;;
-    --python)
-      shift
-      if [ "$#" -eq 0 ]; then
-        print_error "--python requires a path."
-        usage
-        exit 1
-      fi
-      MN_PYTHON="$1"
-      ;;
-    --python=*) MN_PYTHON="${1#*=}" ;;
-    --no-managed-python) MN_MANAGED_PYTHON=0 ;;
-    -h | --help)
-      usage
-      exit 0
-      ;;
-    *)
-      print_error "Unknown option: $1"
-      printf 'Use ./install.sh --help for common options or --help-all for the full reference.\n' >&3
-      exit 1
-      ;;
-    esac
-    shift
-  done
-
-  function require_dir() {
-    local path="$1"
-    local name="$2"
-    if [ ! -d "$path" ]; then
-      print_error "Missing ${name}: ${path}"
-      print_error "Run this installer from a complete mirror-neuron-set workspace."
-      exit 1
-    fi
-  }
-
-  function require_file() {
-    local path="$1"
-    local name="$2"
-    if [ ! -f "$path" ]; then
-      print_error "Missing ${name}: ${path}"
-      exit 1
-    fi
-  }
-
-  function validate_agents_root() {
-    local root="$1"
-    if [ ! -f "${root}/index.json" ]; then
-      print_error "mn-agents index was not found at ${root}/index.json."
-      print_error "Set MN_AGENTS_ROOT to a valid mn-agents checkout or run from a complete mirror-neuron-set workspace."
-      exit 1
-    fi
-  }
-
-  function ensure_agent_catalog_root() {
-    local root="${MN_AGENTS_ROOT:-$AGENTS_DIR}"
-    validate_agents_root "$root"
-    (cd "$root" && pwd)
-  }
-
-  function mix_project_file_valid() {
-    local path="$1"
-    [ -s "$path" ] && grep -q "use Mix.Project" "$path"
-  }
-
-  function restore_mix_project_file_from_git() {
-    local path="$1"
-    local path_dir abs_path repo_dir relpath tmp_file commit
-
-    if ! command -v git >/dev/null 2>&1; then
-      return 1
-    fi
-
-    path_dir="$(dirname "$path")"
-    if [ ! -d "$path_dir" ]; then
-      return 1
-    fi
-
-    abs_path="$(cd "$path_dir" && pwd -P)/$(basename "$path")"
-    repo_dir="$(cd "$path_dir" && git rev-parse --show-toplevel 2>/dev/null || true)"
-    if [ -z "$repo_dir" ]; then
-      return 1
-    fi
-
-    relpath="${abs_path#"${repo_dir}"/}"
-    if [ "$relpath" = "$abs_path" ]; then
-      return 1
-    fi
-
-    tmp_file="$(mktemp "${TMPDIR:-/tmp}/mn-mix-exs.XXXXXX")"
-    while IFS= read -r commit; do
-      if git -C "$repo_dir" show "${commit}:${relpath}" >"$tmp_file" 2>/dev/null && mix_project_file_valid "$tmp_file"; then
-        cp "$tmp_file" "$path"
-        rm -f "$tmp_file"
-        print_warning "Repaired MirrorNeuron mix.exs from git history (${commit:0:12})."
-        return 0
-      fi
-    done < <(git -C "$repo_dir" log --format='%H' -- "$relpath" 2>/dev/null)
-
-    rm -f "$tmp_file"
-    return 1
-  }
-
-  function require_mix_project_file() {
-    local path="$1"
-    if mix_project_file_valid "$path"; then
-      return
-    fi
-
-    if [ ! -e "$path" ] || [ ! -s "$path" ]; then
-      if restore_mix_project_file_from_git "$path" && mix_project_file_valid "$path"; then
-        return
-      fi
-    fi
-
-    if [ ! -f "$path" ]; then
-      print_error "Missing MirrorNeuron mix.exs: ${path}"
-      exit 1
-    fi
-
-    print_error "Invalid MirrorNeuron mix.exs: ${path}"
-    print_error "Expected a non-empty Mix project file containing 'use Mix.Project'."
-    exit 1
-  }
-
-  function canonical_path() {
-    local path="$1"
-    local dir base
-    if [ -e "$path" ] || [ -L "$path" ]; then
-      dir="$(cd "$(dirname "$path")" && pwd -P)"
-      base="$(basename "$path")"
-      printf '%s/%s\n' "$dir" "$base"
-      return 0
-    fi
-
-    dir="$(dirname "$path")"
-    base="$(basename "$path")"
-    if [ -d "$dir" ]; then
-      dir="$(cd "$dir" && pwd -P)"
-    else
-      dir="$(cd "$(dirname "$dir")" 2>/dev/null && pwd -P)/$(basename "$dir")"
-    fi
-    printf '%s/%s\n' "$dir" "$base"
-  }
-
-  function require_install_dir_not_source() {
-    local install_path workspace_path source_path source_label
-    install_path="$(canonical_path "$INSTALL_DIR")"
-    workspace_path="$(canonical_path "$WORKSPACE_DIR")"
-
-    if [ "$install_path" = "$workspace_path" ]; then
-      print_error "Refusing to install MirrorNeuron state into the source workspace: ${INSTALL_DIR}"
-      print_error "Unset MN_HOME or set it to a state directory such as ${HOME}/.mn."
-      exit 1
-    fi
-
-    for source_label in CORE_DIR CLI_DIR API_DIR PY_SDK_DIR WEB_UI_DIR SKILLS_DIR BLUEPRINTS_DIR DOCS_DIR SYSTEM_TESTS_DIR MEMBRANE_DIR; do
-      source_path="$(canonical_path "${!source_label}")"
-      if [ "$install_path" = "$source_path" ]; then
-        print_error "Refusing to install MirrorNeuron state into source directory ${source_label}: ${INSTALL_DIR}"
-        print_error "Unset MN_HOME or set it to a state directory such as ${HOME}/.mn."
-        exit 1
-      fi
-    done
-  }
-
-  function require_cmd() {
-    local cmd="$1"
-    if ! command -v "$cmd" >/dev/null 2>&1; then
-      print_error "'$cmd' is required but not installed."
-      exit 1
-    fi
-  }
-
-  function replace_symlink() {
-    local source="$1"
-    local target="$2"
-    if [ -e "$target" ] || [ -L "$target" ]; then
-      rm -rf "$target"
-    fi
-    ln -s "$source" "$target"
-  }
-
-  function write_local_install_metadata() {
-    local metadata_file="${INSTALL_DIR}/install_metadata.json"
-    local updated_at
-    updated_at="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-    cat >"$metadata_file" <<EOF
-{
-  "install_type": "local_source",
-  "source_workspace": "${WORKSPACE_DIR}",
-  "updated_at": "${updated_at}"
-}
-EOF
-  }
-
-  function core_container_running() {
-    local names
-    names="$(docker ps --format '{{.Names}}')"
-    grep -qx 'mirror-neuron-core' <<<"$names"
-  }
-
-  function generate_mn_cookie() {
-    local secret
-    local python_fallback="${MN_PYTHON_BIN:-}"
-
-    if command -v openssl >/dev/null 2>&1; then
-      if secret="$(openssl rand -hex 32 2>/dev/null)" && [ -n "$secret" ]; then
-        printf '%s\n' "$secret"
-        return 0
-      fi
-    fi
-
-    if command -v od >/dev/null 2>&1 && [ -r /dev/urandom ]; then
-      if secret="$(od -An -N32 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')" && [ -n "$secret" ]; then
-        printf '%s\n' "$secret"
-        return 0
-      fi
-    fi
-
-    if [ -z "$python_fallback" ]; then
-      python_fallback="$(command -v "python${MN_MANAGED_PYTHON_VERSION}" 2>/dev/null || true)"
-    fi
-    if [ -n "$python_fallback" ]; then
-      if secret="$("$python_fallback" -c 'import secrets; print(secrets.token_hex(32))' 2>/dev/null)" && [ -n "$secret" ]; then
-        printf '%s\n' "$secret"
-        return 0
-      fi
-    fi
-
-    return 1
-  }
-
-  function resolve_secret_file() {
-    local value="${1:-}" file="$2" label="$3"
-    case "$label:$value" in
-    MN_GRPC_AUTH_TOKEN:mirror_neuron_password | MN_GRPC_ADMIN_TOKEN:mirror_neuron_password_admin) value="" ;;
-    esac
-    mkdir -p "$INSTALL_DIR"
-    if [ -z "$value" ] && [ -s "$file" ]; then
-      value="$(tr -d '[:space:]' <"$file")"
-      case "$label:$value" in
-      MN_GRPC_AUTH_TOKEN:mirror_neuron_password | MN_GRPC_ADMIN_TOKEN:mirror_neuron_password_admin) value="" ;;
-      esac
-    fi
-    if [ -z "$value" ]; then
-      value="$(generate_mn_cookie)" || return 1
-    fi
-    if [ -z "$value" ]; then
-      print_error "Failed to generate ${label}."
-      return 1
-    fi
-    (
-      umask 077
-      printf '%s\n' "$value" >"$file"
-    )
-    chmod 600 "$file"
-    printf '%s\n' "$value"
-  }
-
-  function resolve_mn_cookie() {
-    local env_cookie="${MN_COOKIE:-}"
-    local cookie_file="${INSTALL_DIR}/erlang.cookie"
-    local cookie
-
-    if [ -n "$env_cookie" ] && [ "$env_cookie" != "mirrorneuron" ]; then
-      printf '%s\n' "$env_cookie"
-      return 0
-    fi
-
-    mkdir -p "$INSTALL_DIR"
-    if [ -s "$cookie_file" ]; then
-      cookie="$(tr -d '[:space:]' <"$cookie_file")"
-      if [ -n "$cookie" ] && [ "$cookie" != "mirrorneuron" ]; then
-        chmod 600 "$cookie_file" 2>/dev/null || true
-        printf '%s\n' "$cookie"
-        return 0
-      fi
-    fi
-
-    if ! cookie="$(generate_mn_cookie)"; then
-      cookie=""
-    fi
-    if [ -z "$cookie" ]; then
-      print_error "Failed to generate MN_COOKIE."
-      exit 1
-    fi
-
-    printf '%s\n' "$cookie" >"$cookie_file"
-    chmod 600 "$cookie_file" 2>/dev/null || true
-    printf '%s\n' "$cookie"
-  }
-
-  function resolve_network_token() {
-    local env_token="${MN_NETWORK_JOIN_TOKEN:-}"
-    local token_file="${INSTALL_DIR}/network.token"
-    local token
-
-    if [ -n "$env_token" ]; then
-      printf '%s\n' "$env_token" >"$token_file"
-      chmod 600 "$token_file" 2>/dev/null || true
-      printf '%s\n' "$env_token"
-      return 0
-    fi
-
-    mkdir -p "$INSTALL_DIR"
-    if [ -s "$token_file" ]; then
-      token="$(tr -d '[:space:]' <"$token_file")"
-      if [ -n "$token" ]; then
-        chmod 600 "$token_file" 2>/dev/null || true
-        printf '%s\n' "$token"
-        return 0
-      fi
-    fi
-
-    if ! token="$(generate_mn_cookie)"; then
-      token=""
-    fi
-    if [ -z "$token" ]; then
-      print_error "Failed to generate MN_NETWORK_JOIN_TOKEN."
-      exit 1
-    fi
-    printf '%s\n' "$token" >"$token_file"
-    chmod 600 "$token_file" 2>/dev/null || true
-    printf '%s\n' "$token"
-  }
-
-  function derive_network_secret() {
-    local token="$1"
-    local label="$2"
-    local material="mirror-neuron:${label}:${token}"
-    local digest
-    local python_fallback="${MN_PYTHON_BIN:-}"
-
-    if command -v shasum >/dev/null 2>&1; then
-      if digest="$(printf '%s' "$material" | shasum -a 256 2>/dev/null | awk '{print $1}')" && [ -n "$digest" ]; then
-        printf '%s\n' "$digest"
-        return 0
-      fi
-    fi
-
-    if command -v sha256sum >/dev/null 2>&1; then
-      if digest="$(printf '%s' "$material" | sha256sum 2>/dev/null | awk '{print $1}')" && [ -n "$digest" ]; then
-        printf '%s\n' "$digest"
-        return 0
-      fi
-    fi
-
-    if command -v openssl >/dev/null 2>&1; then
-      if digest="$(printf '%s' "$material" | openssl dgst -sha256 -r 2>/dev/null | awk '{print $1}')" && [ -n "$digest" ]; then
-        printf '%s\n' "$digest"
-        return 0
-      fi
-    fi
-
-    if [ -z "$python_fallback" ]; then
-      python_fallback="$(command -v "python${MN_MANAGED_PYTHON_VERSION}" 2>/dev/null || true)"
-    fi
-    if [ -n "$python_fallback" ]; then
-      if digest="$(printf '%s' "$material" | "$python_fallback" -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())' 2>/dev/null)" && [ -n "$digest" ]; then
-        printf '%s\n' "$digest"
-        return 0
-      fi
-    fi
-
-    print_error "Need shasum, sha256sum, a working openssl, or python${MN_MANAGED_PYTHON_VERSION} to derive Redis credentials."
-    exit 1
-  }
-
-  function resolve_redis_password() {
-    local admin_token="$1"
-    local mn_env="${MN_ENV:-dev}"
-    local password
-
-    case "$mn_env" in
-    prod | production)
-      password="$(derive_network_secret "$admin_token" "redis")"
-      mkdir -p "$INSTALL_DIR"
-      printf '%s\n' "$password" >"${INSTALL_DIR}/redis.password"
-      chmod 600 "${INSTALL_DIR}/redis.password" 2>/dev/null || true
-      printf '%s\n' "$password"
-      ;;
-    *)
-      printf '%s\n' "mirror_neuron_redis_dev"
-      ;;
-    esac
-  }
-
-  function read_env_value() {
-    local file="$1"
-    local key="$2"
-    [ -f "$file" ] || return 0
-    awk -F= -v key="$key" '$1 == key {print substr($0, index($0, "=") + 1); exit}' "$file"
-  }
-
-  function redis_probe_host() {
-    case "${1:-}" in
-    "" | 0.0.0.0 | :: | localhost) printf '127.0.0.1' ;;
-    *) printf '%s' "$1" ;;
-    esac
-  }
-
-  function redis_container_owns_port() {
-    local port="$1"
-    docker port mirror-neuron-redis 6379/tcp 2>/dev/null | awk -F: -v port="$port" '$NF == port {found=1} END {exit found ? 0 : 1}'
-  }
-
-  function redis_port_available() {
-    local host="$1"
-    local port="$2"
-    local probe_host
-    probe_host="$(redis_probe_host "$host")"
-
-    if redis_container_owns_port "$port"; then
-      return 0
-    fi
-
-    if command -v lsof >/dev/null 2>&1 &&
-      lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
-      return 1
-    fi
-
-    if [ -n "${MN_PYTHON_BIN:-}" ] &&
-      "$MN_PYTHON_BIN" -c 'import socket, sys
-host = sys.argv[1]
-port = int(sys.argv[2])
-sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-sock.settimeout(0.25)
-try:
-    raise SystemExit(0 if sock.connect_ex((host, port)) == 0 else 1)
-finally:
-    sock.close()
-' "$probe_host" "$port" >/dev/null 2>&1; then
-      return 1
-    fi
-
-    return 0
-  }
-
-  function resolve_redis_port() {
-    local bind_host="$1"
-    local persisted_port="$2"
-    local candidate
-
-    if [ -n "${MN_REDIS_PORT:-}" ]; then
-      candidate="$MN_REDIS_PORT"
-      if ! [[ "$candidate" =~ ^[0-9]+$ ]] || [ "$candidate" -lt 1 ] || [ "$candidate" -gt 65535 ]; then
-        print_error "MN_REDIS_PORT must be a TCP port between 1 and 65535."
-        exit 1
-      fi
-      if ! redis_port_available "$bind_host" "$candidate"; then
-        print_error "Redis port ${candidate} is already in use."
-        exit 1
-      fi
-      printf '%s\n' "$candidate"
-      return 0
-    fi
-
-    if [[ "$persisted_port" =~ ^[0-9]+$ ]] &&
-      [ "$persisted_port" -ge "$MN_DYNAMIC_REDIS_PORT_START" ] &&
-      [ "$persisted_port" -le "$MN_DYNAMIC_REDIS_PORT_END" ] &&
-      redis_port_available "$bind_host" "$persisted_port"; then
-      printf '%s\n' "$persisted_port"
-      return 0
-    fi
-
-    for candidate in $(seq "$MN_DYNAMIC_REDIS_PORT_START" "$MN_DYNAMIC_REDIS_PORT_END"); do
-      if redis_port_available "$bind_host" "$candidate"; then
-        printf '%s\n' "$candidate"
-        return 0
-      fi
-    done
-
-    print_error "No Redis port is available in ${MN_DYNAMIC_REDIS_PORT_START}-${MN_DYNAMIC_REDIS_PORT_END}."
-    exit 1
-  }
-
-  function start_core_container() {
-    local cmd=("docker" "run" "-d" "--name" "mirror-neuron-core")
-    local openshell_config_dir="$HOME/.config/openshell"
-    local openshell_container_config_dir="${OPENSHELL_CONTAINER_CONFIG_DIR:-${INSTALL_DIR}/.config/openshell-mirror-neuron}"
-    local openshell_mount_dir="$openshell_config_dir"
-    local core_host="${MN_CORE_HOST:-localhost}"
-    local redis_host="${MN_REDIS_HOST:-localhost}"
-    local epmd_host="${MN_EPMD_HOST:-localhost}"
-    local dist_host="${MN_DIST_HOST:-localhost}"
-    local grpc_port="${MN_GRPC_PORT:-55051}"
-    local epmd_port="${MN_EPMD_PORT:-54369}"
-    local dist_port="${MN_DIST_PORT:-54370}"
-    local core_publish_host="$core_host"
-    local epmd_publish_host="$epmd_host"
-    local dist_publish_host="$dist_host"
-    local mn_cookie
-    mn_cookie="$(resolve_mn_cookie)"
-    [ "$core_publish_host" = "localhost" ] && core_publish_host="127.0.0.1"
-    [ "$epmd_publish_host" = "localhost" ] && epmd_publish_host="127.0.0.1"
-    [ "$dist_publish_host" = "localhost" ] && dist_publish_host="127.0.0.1"
-
-    local grpc_auth_token grpc_admin_token
-    grpc_auth_token="$(resolve_secret_file "${MN_GRPC_AUTH_TOKEN:-}" "${INSTALL_DIR}/grpc_auth.token" "MN_GRPC_AUTH_TOKEN")"
-    grpc_admin_token="$(resolve_secret_file "${MN_GRPC_ADMIN_TOKEN:-}" "${INSTALL_DIR}/grpc_admin.token" "MN_GRPC_ADMIN_TOKEN")"
-    cmd+=("-e" "MN_COOKIE=${mn_cookie}")
-    cmd+=("-e" "MN_GRPC_AUTH_TOKEN=${grpc_auth_token}")
-    cmd+=("-e" "MN_GRPC_ADMIN_TOKEN=${grpc_admin_token}")
-    cmd+=("-e" "MN_GRPC_PORT=${grpc_port}")
-    if [ -n "${MN_NODE_NAME:-}" ]; then
-      cmd+=("-e" "MN_NODE_NAME=${MN_NODE_NAME}")
-    fi
-
-    if [ "$(uname -s)" = "Darwin" ]; then
-      cmd+=("-p" "${core_publish_host}:${grpc_port}:${grpc_port}" "-p" "${epmd_publish_host}:${epmd_port}:4369")
-      cmd+=("-p" "${dist_publish_host}:${dist_port}:${dist_port}")
-      cmd+=("-e" "MN_REDIS_URL=redis://host.docker.internal:6379/0")
-      cmd+=("-e" "MN_CORE_HOST=0.0.0.0")
-      cmd+=("-e" "MN_EXECUTOR_MAX_CONCURRENCY=50")
-    else
-      cmd+=("--network" "host")
-      cmd+=("-e" "MN_CORE_HOST=${core_host}")
-      cmd+=("-e" "MN_REDIS_HOST=${redis_host}")
-      cmd+=("-e" "ERL_EPMD_ADDRESS=${epmd_host}")
-      cmd+=("-e" "MN_EXECUTOR_MAX_CONCURRENCY=50")
-    fi
-    cmd+=("-e" "MN_DIST_PORT=${dist_port}")
-
-    if [ -d "$openshell_container_config_dir/gateways/openshell" ]; then
-      openshell_mount_dir="$openshell_container_config_dir"
-    fi
-    if [ -d "$openshell_mount_dir/gateways/openshell" ]; then
-      cmd+=("-v" "$openshell_mount_dir:/root/.config/openshell:ro")
-      cmd+=("-v" "$openshell_mount_dir:/opt/mirror_neuron/.config/openshell:ro")
-    fi
-
-    for env_name in \
-      SLACK_BOT_TOKEN \
-      SLACK_DEFAULT_CHANNEL \
-      SLACK_API_BASE_URL \
-      MN_SLACK_BOT_TOKEN \
-      MN_SLACK_DEFAULT_CHANNEL \
-      MN_SLACK_API_BASE_URL; do
-      if [ -n "${!env_name:-}" ]; then
-        cmd+=("-e" "$env_name")
-      fi
-    done
-
-    cmd+=("mirror-neuron-core:latest")
-    "${cmd[@]}" >/dev/null
-  }
-
-  function restart_core_container() {
-    # Resolve and validate the persistent identity before replacing a container.
-    mn_run_runtime_start_command "$BIN_DIR/mn-runtime" start
-  }
-
-  function setup_context_engine() {
-    remove_stale_runtime_containers_for_services context-engine-model membrane-context-engine
-    ensure_docker_model_runner
-    mn_prepare_membrane_image
-    runtime_compose up -d --no-build membrane-context-engine >/dev/null
-  }
-
-  function pull_context_engine_image() {
-    local image
-    image="$(read_env_value "$RUNTIME_COMPOSE_ENV" "MN_MEMBRANE_ENGINE_IMAGE")"
-    [ -n "$image" ] || image="$(read_env_value "$RUNTIME_COMPOSE_ENV" "ENGINE_IMAGE")"
-    [ -n "$image" ] || {
-      print_error "Membrane context-engine image is not configured."
-      return 1
-    }
-    case "$image" in
-    us-central1-docker.pkg.dev/mirrorneuron-public-packages/*)
-      if ! mn_pull_public_gar_image "$image"; then
-        print_error "Could not pull the public Membrane image from Google Artifact Registry."
-        return 1
-      fi
-      ;;
-    *)
-      runtime_compose pull membrane-context-engine
-      ;;
-    esac
-  }
-
-  function compose_profiles() {
-    local profiles=()
-    [ "$INSTALL_WEB_UI" = "Y" ] && profiles+=("web-ui")
-    [ "$INSTALL_OPENSHELL" = "Y" ] && profiles+=("openshell")
-    [ "$INSTALL_CONTEXT_ENGINE" = "Y" ] && profiles+=("context")
-    case "$(printf '%s' "$MN_SYNCTHING_ENABLED" | tr '[:upper:]' '[:lower:]')" in
-    '' | 0 | false | no | n | off | disabled) ;;
-    *) profiles+=("syncthing") ;;
-    esac
-    if [ "${#profiles[@]}" -eq 0 ]; then
-      printf ''
-      return 0
-    fi
-    local IFS=,
-    printf '%s' "${profiles[*]}"
-  }
-
-  function write_openshell_compose_config() {
-    local gateway_dir="${MN_HOST_OPENSHELL_CONFIG_DIR}/gateways/openshell"
-    local jwt_dir="${MN_HOST_OPENSHELL_STATE_DIR}/jwt"
-    mkdir -p "$gateway_dir"
-    mkdir -p "$jwt_dir"
-    if [ ! -s "${jwt_dir}/signing.pem" ] || [ ! -s "${jwt_dir}/public.pem" ] || [ ! -s "${jwt_dir}/kid" ]; then
-      generate_openshell_jwt_keys "$jwt_dir"
-    fi
-    printf 'openshell\n' >"${MN_HOST_OPENSHELL_CONFIG_DIR}/active_gateway"
-    cat >"${gateway_dir}/metadata.json" <<EOF
-{
-  "name": "openshell",
-  "gateway_endpoint": "http://openshell:${OPENSHELL_GATEWAY_PORT:-58080}",
-  "is_remote": false,
-  "gateway_port": ${OPENSHELL_GATEWAY_PORT:-58080}
-}
-EOF
-    cat >"${MN_HOST_OPENSHELL_STATE_DIR}/gateway.toml" <<EOF
-[openshell]
-version = 1
-
-[openshell.gateway]
-bind_address = "0.0.0.0:${OPENSHELL_GATEWAY_PORT:-58080}"
-log_level = "info"
-compute_drivers = ["docker"]
-sandbox_namespace = "mirror-neuron"
-default_image = "${OPENSHELL_SANDBOX_IMAGE:-$MN_DEFAULT_OPENSHELL_SANDBOX_IMAGE}"
-supervisor_image = "${OPENSHELL_SUPERVISOR_IMAGE:-$MN_DEFAULT_OPENSHELL_SUPERVISOR_IMAGE}"
-
-[openshell.gateway.gateway_jwt]
-signing_key_path = "${jwt_dir}/signing.pem"
-public_key_path = "${jwt_dir}/public.pem"
-kid_path = "${jwt_dir}/kid"
-gateway_id = "openshell"
-ttl_secs = 3600
-
-[openshell.gateway.auth]
-allow_unauthenticated_users = true
-
-[openshell.drivers.docker]
-default_image = "${OPENSHELL_SANDBOX_IMAGE:-$MN_DEFAULT_OPENSHELL_SANDBOX_IMAGE}"
-image_pull_policy = "IfNotPresent"
-sandbox_namespace = "mirror-neuron"
-grpc_endpoint = "http://openshell:${OPENSHELL_GATEWAY_PORT:-58080}"
-network_name = "${MN_DOCKER_NETWORK_NAME:-mirror-neuron-runtime}"
-EOF
-  }
-
-  function resolve_docker_network_external() {
-    local network_name="$1"
-    local configured="${MN_DOCKER_NETWORK_EXTERNAL:-}"
-    local labels compose_project compose_network
-
-    if [ -n "$configured" ]; then
-      printf '%s\n' "$configured"
-      return 0
-    fi
-
-    if ! labels="$(docker network inspect -f '{{ index .Labels "com.docker.compose.project" }}|{{ index .Labels "com.docker.compose.network" }}' "$network_name" 2>/dev/null)"; then
-      printf 'false\n'
-      return 0
-    fi
-
-    compose_project="${labels%%|*}"
-    compose_network="${labels#*|}"
-    if [ "$compose_project" = "mirror-neuron" ] && [ "$compose_network" = "runtime" ]; then
-      printf 'false\n'
-    else
-      print_warning "Docker network ${network_name} already exists outside this Compose project; reusing it as an external network."
-      printf 'true\n'
-    fi
-  }
-
-  function resolve_openshell_gateway_bind_host() {
-    local network_name="$1"
-    local docker_os gateway
-
-    if [ -n "${OPENSHELL_GATEWAY_BIND_HOST:-}" ]; then
-      printf '%s\n' "$OPENSHELL_GATEWAY_BIND_HOST"
-      return 0
-    fi
-
-    docker_os="$(docker info --format '{{.OperatingSystem}}' 2>/dev/null | tr '[:upper:]' '[:lower:]' || true)"
-    if [ "$(uname -s)" = "Darwin" ] || [[ "$docker_os" == *"docker desktop"* ]]; then
-      printf '127.0.0.1\n'
-      return 0
-    fi
-
-    gateway="$(docker network inspect -f '{{ (index .IPAM.Config 0).Gateway }}' "$network_name" 2>/dev/null || true)"
-    printf '%s\n' "${gateway:-127.0.0.1}"
-  }
-
-  function reconcile_openshell_gateway_bind_host() {
-    local network_name="$1"
-    local desired_bind_host desired_endpoint current_bind_host current_endpoint tmp_env
-    desired_bind_host="$(resolve_openshell_gateway_bind_host "$network_name")"
-    desired_endpoint="${OPENSHELL_GATEWAY_ENDPOINT:-http://${desired_bind_host}:${OPENSHELL_GATEWAY_PORT:-58080}}"
-    current_bind_host="$(sed -n 's/^OPENSHELL_GATEWAY_BIND_HOST=//p' "$RUNTIME_COMPOSE_ENV" | tail -1)"
-    current_endpoint="$(sed -n 's/^OPENSHELL_GATEWAY_ENDPOINT=//p' "$RUNTIME_COMPOSE_ENV" | tail -1)"
-    if [ "$current_bind_host" = "$desired_bind_host" ] && [ "$current_endpoint" = "$desired_endpoint" ]; then
-      return 0
-    fi
-
-    tmp_env="${RUNTIME_COMPOSE_ENV}.tmp"
-    awk -v bind_host="$desired_bind_host" -v endpoint="$desired_endpoint" '
-        BEGIN { replaced_bind_host = 0; replaced_endpoint = 0 }
-        /^OPENSHELL_GATEWAY_BIND_HOST=/ {
-            if (!replaced_bind_host) print "OPENSHELL_GATEWAY_BIND_HOST=" bind_host
-            replaced_bind_host = 1
-            next
-        }
-        /^OPENSHELL_GATEWAY_ENDPOINT=/ {
-            if (!replaced_endpoint) print "OPENSHELL_GATEWAY_ENDPOINT=" endpoint
-            replaced_endpoint = 1
-            next
-        }
-        { print }
-        END {
-            if (!replaced_bind_host) print "OPENSHELL_GATEWAY_BIND_HOST=" bind_host
-            if (!replaced_endpoint) print "OPENSHELL_GATEWAY_ENDPOINT=" endpoint
-        }
-    ' "$RUNTIME_COMPOSE_ENV" >"$tmp_env"
-    mv "$tmp_env" "$RUNTIME_COMPOSE_ENV"
-    chmod 600 "$RUNTIME_COMPOSE_ENV" 2>/dev/null || true
-    if [ "$current_bind_host" != "$desired_bind_host" ]; then
-      mn_run_runtime_compose up -d --force-recreate openshell
-    fi
-  }
-
-  function wait_for_openshell_worker_service() {
-    local network_name="${MN_DOCKER_NETWORK_NAME:-mirror-neuron-runtime}"
-    local gateway_endpoint="http://openshell:${OPENSHELL_GATEWAY_PORT:-58080}"
-    local attempt=1
-    local max_attempts=60
-    local readiness_announced="N"
-
-    while [ "$attempt" -le "$max_attempts" ]; do
-      if docker run --rm \
-        --network "$network_name" \
-        --entrypoint openshell \
-        mirror-neuron-core:latest \
-        --gateway-endpoint "$gateway_endpoint" \
-        sandbox list >/dev/null 2>&1; then
-        if [ "$readiness_announced" = "Y" ]; then
-          print_step "OpenShell gateway is ready."
-        fi
-        return 0
-      fi
-      if [ "$readiness_announced" != "Y" ]; then
-        print_step "Waiting for OpenShell gateway to become ready"
-        readiness_announced="Y"
-      fi
-      sleep 1
-      attempt=$((attempt + 1))
-    done
-
-    print_error "OpenShell worker service did not become ready at ${gateway_endpoint} after ${max_attempts} seconds."
-    print_error "Next: docker logs openshell-cluster-openshell"
-    return 1
-  }
-
-  function ensure_runtime_host_directory() {
-    local path="$1"
-    local description="$2"
-    local override_name="$3"
-
-    if [ -e "$path" ] || [ -L "$path" ]; then
-      if [ ! -d "$path" ]; then
-        print_error "Expected ${description} to be a directory: ${path}"
-        print_error "Move or remove that path, or set ${override_name} to a directory."
-        exit 1
-      fi
-      chmod u+rwx "$path" 2>/dev/null || true
-      if [ ! -w "$path" ]; then
-        print_error "Expected ${description} to be writable: ${path}"
-        print_error "Repair ownership or set ${override_name} to a writable directory."
-        exit 1
-      fi
-      return 0
-    fi
-
-    mkdir -p "$path"
-    chmod u+rwx "$path" 2>/dev/null || true
-  }
-
-  function prepare_litellm_gateway_config() {
-    local gateway_dir="${MN_HOST_HOME_DIR}/models/litellm-gateway"
-    mkdir -p "$gateway_dir"
-    if [ ! -e "${gateway_dir}/config.yaml" ]; then
-      printf '{"model_list":[]}\n' >"${gateway_dir}/config.yaml"
-    fi
-    chmod u+rwX "$gateway_dir" "${gateway_dir}/config.yaml" 2>/dev/null || true
-  }
-
-  function write_runtime_compose_files() {
-    local context_auth_token profiles network_name network_external network_token redis_password mn_cookie runtime_skills_root runtime_agents_root runtime_package_index context_memory_enabled otterdesk_context_memory_enabled membrane_engine_tag membrane_engine_image litellm_gateway_bind_host openshell_gateway_bind_host openshell_gateway_endpoint api_host
-    local grpc_auth_token grpc_admin_token runtime_port_settings
-    grpc_auth_token="$(resolve_secret_file "${MN_GRPC_AUTH_TOKEN:-}" "${INSTALL_DIR}/grpc_auth.token" "MN_GRPC_AUTH_TOKEN")"
-    grpc_admin_token="$(resolve_secret_file "${MN_GRPC_ADMIN_TOKEN:-}" "${INSTALL_DIR}/grpc_admin.token" "MN_GRPC_ADMIN_TOKEN")"
-    context_auth_token="$(resolve_secret_file "${MN_CONTEXT_AUTH_TOKEN:-}" "${INSTALL_DIR}/context_auth.token" "MN_CONTEXT_AUTH_TOKEN")"
-    profiles="$(compose_profiles)"
-    api_host="${MN_API_HOST:-}"
-    if [ -z "$api_host" ]; then
-      if [ "$INSTALL_WEB_UI" = "Y" ]; then
-        api_host="0.0.0.0"
-      else
-        api_host="localhost"
-      fi
-    fi
-    litellm_gateway_bind_host="${MN_LITELLM_GATEWAY_BIND_HOST:-0.0.0.0}"
-    network_name="${MN_DOCKER_NETWORK_NAME:-mirror-neuron-runtime}"
-    openshell_gateway_bind_host="$(resolve_openshell_gateway_bind_host "$network_name")"
-    openshell_gateway_endpoint="${OPENSHELL_GATEWAY_ENDPOINT:-http://${openshell_gateway_bind_host}:${OPENSHELL_GATEWAY_PORT:-58080}}"
-    network_external="$(resolve_docker_network_external "$network_name")"
-    network_token="$(resolve_network_token)"
-    redis_password="$(resolve_redis_password "mirror_neuron_password_admin")"
-    mn_cookie="$(resolve_mn_cookie)"
-    runtime_skills_root="${MN_SKILLS_ROOT:-${MN_HOST_HOME_DIR}/skills}"
-    runtime_agents_root="$(ensure_agent_catalog_root)"
-    runtime_package_index="${MN_PACKAGE_INDEX_FILE:-}"
-    membrane_engine_tag="${MN_MEMBRANE_ENGINE_IMAGE_TAG:-$(mn_default_membrane_engine_tag)}"
-    if [[ "$membrane_engine_tag" != v* ]]; then
-      membrane_engine_tag="v${membrane_engine_tag}"
-    fi
-    membrane_engine_image="${MN_MEMBRANE_ENGINE_IMAGE:-${MN_CONTEXT_ENGINE_IMAGE:-${MN_DEFAULT_MEMBRANE_GAR_IMAGE}:${membrane_engine_tag}}}"
-    membrane_engine_image="$(mn_selected_membrane_image "$membrane_engine_image")"
-    if [ "$MN_BUILD_MEMBRANE" = "Y" ]; then membrane_engine_tag=""; fi
-    context_memory_enabled="${MN_CONTEXT_MEMORY_ENABLED:-1}"
-    otterdesk_context_memory_enabled="${OTTERDESK_CONTEXT_MEMORY_ENABLED:-$context_memory_enabled}"
-    if [ -n "${PACKAGE_INDEX_FILE:-}" ] && [ -f "$PACKAGE_INDEX_FILE" ]; then
-      runtime_package_index="${INSTALL_DIR}/package-index/python-packages.toml"
-      mkdir -p "$(dirname "$runtime_package_index")"
-      cp "$PACKAGE_INDEX_FILE" "$runtime_package_index"
-    fi
-
-    mkdir -p "$INSTALL_DIR"
-    ensure_runtime_host_directory "$MN_HOST_HOME_DIR" "MirrorNeuron home mount" "MN_HOST_HOME_DIR"
-    ensure_runtime_host_directory "$runtime_skills_root" "MirrorNeuron runtime modules root" "MN_SKILLS_ROOT"
-    ensure_runtime_host_directory "$MN_HOST_ARTIFACTS_DIR" "run artifacts host mount" "MN_HOST_ARTIFACTS_DIR"
-    ensure_runtime_host_directory "$MN_HOST_BLOB_STORE_DIR" "blob store host mount" "MN_HOST_BLOB_STORE_DIR"
-    ensure_runtime_host_directory "$MN_HOST_SHARED_STORAGE_ROOT" "shared storage host mount" "MN_HOST_SHARED_STORAGE_ROOT"
-    ensure_runtime_host_directory "$MN_HOST_OPENSHELL_CONFIG_DIR" "OpenShell config host mount" "MN_HOST_OPENSHELL_CONFIG_DIR"
-    ensure_runtime_host_directory "$MN_HOST_OPENSHELL_STATE_DIR" "OpenShell state host mount" "MN_HOST_OPENSHELL_STATE_DIR"
-    prepare_litellm_gateway_config
-    mn_write_runtime_compose_file "$RUNTIME_COMPOSE_TEMPLATE" "$RUNTIME_COMPOSE_FILE"
-    if [ "$INSTALL_OPENSHELL" = "Y" ]; then
-      write_openshell_compose_config
-    fi
-    runtime_port_settings="$(mn_runtime_port_settings "$RUNTIME_COMPOSE_ENV")"
-    cat >"$RUNTIME_COMPOSE_ENV" <<EOF
-COMPOSE_PROJECT_NAME=mirror-neuron
-COMPOSE_PROFILES=${profiles}
-MN_HOST_STATE_DIR=${INSTALL_DIR}
-MN_HOST_HOME_DIR=${MN_HOST_HOME_DIR}
-MN_HOST_ARTIFACTS_DIR=${MN_HOST_ARTIFACTS_DIR}
-MN_HOST_BLOB_STORE_DIR=${MN_HOST_BLOB_STORE_DIR}
-MN_HOST_SHARED_STORAGE_ROOT=${MN_HOST_SHARED_STORAGE_ROOT}
-MN_SYNCTHING_ENABLED=${MN_SYNCTHING_ENABLED}
-MN_SYNCTHING_IMAGE=${MN_SYNCTHING_IMAGE}
-MN_SYNCTHING_GUI_PORT=${MN_SYNCTHING_GUI_PORT}
-MN_SYNCTHING_SYNC_PORT=${MN_SYNCTHING_SYNC_PORT}
-MN_SYNCTHING_RESCAN_INTERVAL_SECONDS=${MN_SYNCTHING_RESCAN_INTERVAL_SECONDS}
-MN_BLUEPRINT_PYTHON_ENVS_DIR=${MN_BLUEPRINT_PYTHON_ENVS_DIR}
-MN_HOST_OPENSHELL_CONFIG_DIR=${MN_HOST_OPENSHELL_CONFIG_DIR}
-MN_HOST_OPENSHELL_STATE_DIR=${MN_HOST_OPENSHELL_STATE_DIR}
-MN_MEMBRANE_SOURCE_MODE=$(mn_selected_membrane_source_mode)
-ENGINE_IMAGE=${membrane_engine_image}
-MN_MEMBRANE_ENGINE_IMAGE=${membrane_engine_image}
-MN_MEMBRANE_ENGINE_IMAGE_TAG=${membrane_engine_tag}
-MN_REDIS_IMAGE=${MN_REDIS_IMAGE:-$MN_DEFAULT_REDIS_IMAGE}
-MN_CONTEXT_AUTH_TOKEN=${context_auth_token}
-MN_CONTEXT_MODEL_COMPRESSION_ENABLED=true
-MN_CONTEXT_OBSERVABILITY=${MN_CONTEXT_OBSERVABILITY:-false}
-MN_CONTEXT_TOKEN_COUNTER_FACTORY=${MN_CONTEXT_TOKEN_COUNTER_FACTORY:-}
-MN_LLM_MODEL_RUNNER_MODEL=${MN_LLM_MODEL_RUNNER_MODEL:-$MN_DEFAULT_LLM_MODEL_RUNNER_MODEL}
-MN_GRPC_BIND_HOST=${MN_GRPC_BIND_HOST:-127.0.0.1}
-MN_GRPC_PORT=${MN_GRPC_PORT:-55051}
-MN_GRPC_TARGET=${MN_GRPC_TARGET:-localhost:${MN_GRPC_PORT:-55051}}
-MN_GRPC_ADVERTISE_PORT=${MN_GRPC_ADVERTISE_PORT:-${MN_GRPC_PORT:-55051}}
-MN_NATIVE_SDK_GRPC_HOST=${MN_NATIVE_SDK_GRPC_HOST:-0.0.0.0}
-MN_NATIVE_SDK_GRPC_PORT=${MN_NATIVE_SDK_GRPC_PORT:-55052}
-MN_NATIVE_SDK_GRPC_ADVERTISE_HOST=${MN_NATIVE_SDK_GRPC_ADVERTISE_HOST:-${MN_NETWORK_ADVERTISE_HOST:-}}
-MN_NATIVE_SDK_GRPC_ADVERTISE_PORT=${MN_NATIVE_SDK_GRPC_ADVERTISE_PORT:-${MN_NATIVE_SDK_GRPC_PORT:-55052}}
-MN_NATIVE_SDK_GRPC_TARGET=${MN_NATIVE_SDK_GRPC_TARGET:-mn-native-sdk-grpc:55052}
-MN_RESOURCE_GC_ENABLED=${MN_RESOURCE_GC_ENABLED:-true}
-MN_RESOURCE_GC_INTERVAL_SECONDS=${MN_RESOURCE_GC_INTERVAL_SECONDS:-1800}
-MN_RESOURCE_GC_ORPHAN_GRACE_SECONDS=${MN_RESOURCE_GC_ORPHAN_GRACE_SECONDS:-3600}
-MN_RESOURCE_GC_BATCH_SIZE=${MN_RESOURCE_GC_BATCH_SIZE:-100}
-MN_DOCKER_WORKER_IMAGE_CACHE_TTL_SECONDS=${MN_DOCKER_WORKER_IMAGE_CACHE_TTL_SECONDS:-604800}
-MN_DOCKER_WORKER_IMAGE_CACHE_MAX_BYTES=${MN_DOCKER_WORKER_IMAGE_CACHE_MAX_BYTES:-21474836480}
-MN_NATIVE_SDK_GRPC_PROXY_PORT=${MN_NATIVE_SDK_GRPC_PROXY_PORT:-${MN_NATIVE_SDK_GRPC_PORT:-55052}}
-MN_NATIVE_SDK_GRPC_PROXY_TARGET_HOST=${MN_NATIVE_SDK_GRPC_PROXY_TARGET_HOST:-host.docker.internal}
-MN_NATIVE_SDK_GRPC_PROXY_TARGET_PORT=${MN_NATIVE_SDK_GRPC_PROXY_TARGET_PORT:-${MN_NATIVE_SDK_GRPC_PORT:-55052}}
-MN_LITELLM_GATEWAY_BIND_HOST=${litellm_gateway_bind_host}
-MN_LITELLM_GATEWAY_PORT=${MN_LITELLM_GATEWAY_PORT:-4000}
-MN_LITELLM_GATEWAY_INTERNAL_API_BASE=${MN_LITELLM_GATEWAY_INTERNAL_API_BASE:-http://mn-litellm-proxy:4000/v1}
-MN_API_HOST=${api_host}
-MN_API_PORT=${MN_API_PORT:-54001}
-MN_DIST_PORT=${MN_DIST_PORT:-54370}
-MN_WEB_UI_HOST=${MN_WEB_UI_HOST:-localhost}
-MN_WEB_UI_PORT=${MN_WEB_UI_PORT:-55173}
-MN_WEB_UI_BIND_HOST=${MN_WEB_UI_BIND_HOST:-127.0.0.1}
-MN_WEB_UI_IMAGE=${MN_WEB_UI_IMAGE:-$MN_DEFAULT_WEB_UI_IMAGE}
-MN_WEB_UI_NPM_REGISTRY=${MN_WEB_UI_NPM_REGISTRY:-https://${MN_GAR_LOCATION:-$MN_DEFAULT_PYTHON_GAR_LOCATION}-npm.pkg.dev/${MN_GAR_PROJECT:-$MN_DEFAULT_CORE_GAR_PROJECT}/${MN_GAR_NPM_REPOSITORY:-$MN_DEFAULT_WEB_UI_GAR_NPM_REPOSITORY}/}
-MN_WEB_UI_SOURCE_MODE=${MN_WEB_UI_SOURCE_MODE}
-MN_WEB_UI_SOURCE_MOUNT=${MN_WEB_UI_SOURCE_MOUNT}
-MN_WEB_UI_PACKAGE_VERSION=${MN_WEB_UI_PACKAGE_VERSION}
-MN_WEB_UI_API_HOST=${MN_WEB_UI_API_HOST:-host.docker.internal}
-MN_BLUEPRINT_WEB_UI_BIND_HOST=${MN_BLUEPRINT_WEB_UI_BIND_HOST:-0.0.0.0}
-MN_BLUEPRINT_WEB_UI_PUBLIC_HOST=${MN_BLUEPRINT_WEB_UI_PUBLIC_HOST:-localhost}
-${runtime_port_settings}
-MN_BLUEPRINT_WEB_UI_PORT_ALLOCATION_MODE=${MN_BLUEPRINT_WEB_UI_PORT_ALLOCATION_MODE:-prepublished}
-MN_ENV=${MN_ENV:-prod}
-MN_USE_LOCAL_SKILLS=${MN_USE_LOCAL_SKILLS}
-MN_BLUEPRINT_SOURCE=${MN_BLUEPRINT_SOURCE:-github}
-MN_BLUEPRINT_REPO=${MN_BLUEPRINT_REPO:-https://github.com/MirrorNeuronLab/mn-blueprints.git}
-MN_BLUEPRINT_LOCAL=${MN_BLUEPRINT_LOCAL:-}
-MN_WORKSPACE_ROOT=${MN_WORKSPACE_ROOT:-}
-MN_CONNECT_URL=${MN_CONNECT_URL:-}
-MN_AGENTS_ROOT=${runtime_agents_root}
-MN_SKILLS_ROOT=${runtime_skills_root}
-MN_PACKAGE_INDEX_FILE=${runtime_package_index}
-MN_PIP_INDEX_URL=${MN_PIP_INDEX_URL:-${MN_PYTHON_INDEX_URL:-${MN_DEFAULT_PIP_INDEX_URL}}}
-MN_PIP_EXTRA_INDEX_URL=${MN_PIP_EXTRA_INDEX_URL:-${MN_PYTHON_EXTRA_INDEX_URL:-https://pypi.org/simple}}
-MN_RUNTIME_MODULE_VERSION=${MN_RUNTIME_MODULE_VERSION:-${MN_PACKAGE_VERSION:-}}
-MN_CONTEXT_MEMORY_ENABLED=${context_memory_enabled}
-OTTERDESK_CONTEXT_MEMORY_ENABLED=${otterdesk_context_memory_enabled}
-MN_RUNS_ROOT=${MN_RUNS_ROOT:-}
-MN_DOCKER_NETWORK_MODE=${MN_DOCKER_NETWORK_MODE:-bridge}
-MN_DOCKER_NETWORK_NAME=${network_name}
-MN_DOCKER_NETWORK_EXTERNAL=${network_external}
-MN_DOCKER_NETWORK_DRIVER=${MN_DOCKER_NETWORK_DRIVER:-bridge}
-MN_DOCKER_NETWORK_ATTACHABLE=${MN_DOCKER_NETWORK_ATTACHABLE:-false}
-MN_DOCKER_WORKER_ENABLED=${MN_DOCKER_WORKER_ENABLED:-1}
-MN_NODE_ALIAS=${MN_NODE_ALIAS:-}
-MN_NODE_NAME=${MN_NODE_NAME:-}
-MN_NODE_ROLE=${MN_NODE_ROLE:-runtime}
-MN_CLUSTER_NODES=${MN_CLUSTER_NODES:-}
-MN_NETWORK_JOIN_TOKEN=${network_token}
-MN_REDIS_PASSWORD=${redis_password}
-MN_REDIS_URL=${MN_REDIS_URL:-redis://:${redis_password}@redis:6379/0}
-MN_REDIS_HA_MODE=${MN_REDIS_HA_MODE:-single}
-MN_REDIS_SENTINELS=${MN_REDIS_SENTINELS:-}
-MN_REDIS_SENTINEL_MASTER=${MN_REDIS_SENTINEL_MASTER:-mirror-neuron}
-MN_REDIS_SENTINEL_HOST_MAP=${MN_REDIS_SENTINEL_HOST_MAP:-}
-MN_REDIS_DB=${MN_REDIS_DB:-0}
-MN_REDIS_USERNAME=${MN_REDIS_USERNAME:-}
-MN_REDIS_SENTINEL_USERNAME=${MN_REDIS_SENTINEL_USERNAME:-}
-MN_REDIS_SENTINEL_PASSWORD=${MN_REDIS_SENTINEL_PASSWORD:-${redis_password}}
-MN_REDIS_WAIT_REPLICAS=${MN_REDIS_WAIT_REPLICAS:-0}
-MN_REDIS_WAIT_TIMEOUT_MS=${MN_REDIS_WAIT_TIMEOUT_MS:-100}
-MN_REDIS_RECONNECT_ATTEMPTS=${MN_REDIS_RECONNECT_ATTEMPTS:-10}
-MN_REDIS_RECONNECT_BACKOFF_MS=${MN_REDIS_RECONNECT_BACKOFF_MS:-250}
-MN_REDIS_RECONNECT_MAX_BACKOFF_MS=${MN_REDIS_RECONNECT_MAX_BACKOFF_MS:-2000}
-ERL_EPMD_ADDRESS=${ERL_EPMD_ADDRESS:-0.0.0.0}
-ERL_AFLAGS=${ERL_AFLAGS:--kernel inet_dist_listen_min ${MN_DIST_PORT:-54370} inet_dist_listen_max ${MN_DIST_PORT:-54370}}
-OPENSHELL_GATEWAY_PORT=${OPENSHELL_GATEWAY_PORT:-58080}
-OPENSHELL_GATEWAY_ENDPOINT=${openshell_gateway_endpoint}
-OPENSHELL_GATEWAY_BIND_HOST=${openshell_gateway_bind_host}
-OPENSHELL_GATEWAY_USER=${OPENSHELL_GATEWAY_USER}
-OPENSHELL_GATEWAY_DOCKER_GROUP=${OPENSHELL_GATEWAY_DOCKER_GROUP}
-OPENSHELL_GATEWAY_IMAGE=${OPENSHELL_GATEWAY_IMAGE:-$MN_DEFAULT_OPENSHELL_GATEWAY_IMAGE}
-DOCKER_HOST_SOCKET=${DOCKER_HOST_SOCKET}
-COMPOSE_PARALLEL_LIMIT=${COMPOSE_PARALLEL_LIMIT:-1}
-MN_COOKIE=${mn_cookie}
-MN_GRPC_AUTH_TOKEN=${grpc_auth_token}
-MN_GRPC_ADMIN_TOKEN=${grpc_admin_token}
-EOF
-    chmod 600 "$RUNTIME_COMPOSE_ENV" 2>/dev/null || true
-  }
-
-  function runtime_compose() {
-    local status
-    if command -v docker-compose >/dev/null 2>&1; then
-      if COMPOSE_PARALLEL_LIMIT="${COMPOSE_PARALLEL_LIMIT:-1}" docker-compose --env-file "$RUNTIME_COMPOSE_ENV" -f "$RUNTIME_COMPOSE_FILE" "$@"; then
-        return 0
-      else
-        status=$?
-      fi
-    else
-      if COMPOSE_PARALLEL_LIMIT="${COMPOSE_PARALLEL_LIMIT:-1}" docker compose --env-file "$RUNTIME_COMPOSE_ENV" -f "$RUNTIME_COMPOSE_FILE" "$@"; then
-        return 0
-      else
-        status=$?
-      fi
-    fi
-    mn_report_docker_daemon_failure
-    return "$status"
-  }
-
-  function runtime_container_name_for_service() {
-    case "$1" in
-    redis) echo "mirror-neuron-redis" ;;
-    web-ui) echo "mirror-neuron-web-ui" ;;
-    openshell) echo "openshell-cluster-openshell" ;;
-    context-engine-model) echo "mirror-neuron-context-engine-model" ;;
-    membrane-context-engine) echo "mirror-neuron-context-engine" ;;
-    mirror-neuron-core) echo "mirror-neuron-core" ;;
-    *) return 1 ;;
-    esac
-  }
-
-  function remove_stale_runtime_container() {
-    local name="$1"
-    local project
-
-    if ! docker container inspect "$name" >/dev/null 2>&1; then
-      return 0
-    fi
-
-    project="$(docker container inspect -f '{{ index .Config.Labels "com.docker.compose.project" }}' "$name" 2>/dev/null || true)"
-    if [ "$project" = "mirror-neuron" ]; then
-      return 0
-    fi
-
-    docker rm -f "$name" >/dev/null 2>&1 || true
-  }
-
-  function remove_stale_runtime_containers_for_services() {
-    local service name
-    for service in "$@"; do
-      name="$(runtime_container_name_for_service "$service" || true)"
-      [ -n "$name" ] && remove_stale_runtime_container "$name"
-    done
-    return 0
-  }
-
-  function ensure_docker_model_runner() {
-    local linux_nvidia="N"
-    if mn_is_linux_nvidia_host; then
-      linux_nvidia="Y"
-    fi
-
-    if [ "$linux_nvidia" != "Y" ] && [ "${INSTALL_DOCKER_MODEL_RUNNER:-N}" != "Y" ] && [ "${MN_ENABLE_DOCKER_MODEL_RUNNER:-N}" != "Y" ]; then
-      return 0
-    fi
-
-    mn_prepare_docker_model_runner_cli
-    if ! docker model --help >/dev/null 2>&1; then
-      print_error "Docker Model Runner CLI is not available."
-      mn_print_docker_model_runner_install_hint
-      exit 1
-    fi
-
-    if [ "$linux_nvidia" = "Y" ]; then
-      mn_ensure_nvidia_llamacpp_runner
-      return 0
-    else
-      if docker model status >/dev/null 2>&1; then
-        return 0
-      fi
-
-      if mn_is_docker_desktop_host; then
-        print_warning "Docker Model Runner is not running after the Docker Desktop enable command."
-      else
-        print_warning "Docker Model Runner is not running; attempting to install and start it."
-      fi
-
-      if docker model install-runner --help >/dev/null 2>&1; then
-        docker model install-runner >/dev/null 2>&1 || true
-        docker model start-runner >/dev/null 2>&1 || true
-        if docker model status >/dev/null 2>&1; then
-          return 0
-        fi
-      fi
-    fi
-
-    print_error "Docker Model Runner is not ready."
-    mn_print_docker_model_runner_install_hint
-    exit 1
-  }
-
-  function prepare_runtime_compose_sidecars() {
-    RUNTIME_COMPOSE_SIDECARS=()
-    [ "$INSTALL_REDIS" = "Y" ] && RUNTIME_COMPOSE_SIDECARS+=("redis")
-    [ "$INSTALL_WEB_UI" = "Y" ] && RUNTIME_COMPOSE_SIDECARS+=("web-ui")
-    grep -q '^  mn-native-sdk-grpc:' "$RUNTIME_COMPOSE_FILE" 2>/dev/null && RUNTIME_COMPOSE_SIDECARS+=("mn-native-sdk-grpc")
-    grep -q '^  mn-litellm-proxy:' "$RUNTIME_COMPOSE_FILE" 2>/dev/null && RUNTIME_COMPOSE_SIDECARS+=("mn-litellm-proxy")
-    [ "$INSTALL_OPENSHELL" = "Y" ] && RUNTIME_COMPOSE_SIDECARS+=("openshell")
-    if [ "$INSTALL_CONTEXT_ENGINE" = "Y" ]; then
-      RUNTIME_COMPOSE_SIDECARS+=("membrane-context-engine")
-    fi
-    if mn_is_linux_nvidia_host; then
-      ensure_docker_model_runner
-    fi
-    if [ "${#RUNTIME_COMPOSE_SIDECARS[@]}" -gt 0 ]; then
-      remove_stale_runtime_containers_for_services context-engine-model "${RUNTIME_COMPOSE_SIDECARS[@]}"
-      ensure_docker_model_runner
-      if [ "$INSTALL_CONTEXT_ENGINE" = "Y" ]; then
-        mn_prepare_membrane_image
-      fi
-    fi
-  }
-
-  function start_runtime_compose_sidecars() {
-    prepare_runtime_compose_sidecars
-    if [ "${#RUNTIME_COMPOSE_SIDECARS[@]}" -gt 0 ]; then
-      mn_run_runtime_compose up -d --no-build "${RUNTIME_COMPOSE_SIDECARS[@]}"
-    fi
-    if [ "$INSTALL_OPENSHELL" = "Y" ]; then
-      reconcile_openshell_gateway_bind_host "${MN_DOCKER_NETWORK_NAME:-mirror-neuron-runtime}"
-      wait_for_openshell_worker_service
-    fi
-  }
-
-  function shell_escape_value() {
-    printf '%q' "$1"
-  }
-
-  function ensure_shell_profile_exports() {
-    mn_write_shell_environment
-  }
-
-  require_install_dir_not_source
-  require_dir "$CORE_DIR" "MirrorNeuron core"
-  require_file "$CORE_DIR/Dockerfile" "MirrorNeuron Dockerfile"
-  require_dir "$CLI_DIR" "mn-cli"
-  require_dir "$API_DIR" "mn-api"
-  require_dir "$PY_SDK_DIR" "mn-python-sdk"
-  for component_project in "$PY_SDK_DIR"/packages/*/pyproject.toml; do
-    require_file "$component_project" "SDK component project"
-  done
-
-  if [ "$INSTALL_WEB_UI" = "Y" ]; then require_dir "$WEB_UI_DIR" "mn-web-ui"; fi
-  if [ "$INSTALL_SKILLS" = "Y" ]; then require_dir "$SKILLS_DIR" "mn-skills"; fi
-
-  mn_prepare_runtime_docker || exit 1
-  require_mix_project_file "$CORE_DIR/mix.exs"
-  mn_prepare_installer_paths
-  print_header
-
-  if [ "$MN_INSTALL_RESET" != "Y" ] &&
-    { [ -d "$INSTALL_DIR" ] || [ -L "$INSTALL_DIR" ] || [ -d "$VENV_DIR" ] || [ -f "$BIN_DIR/mn" ]; }; then
-    print_step "Refreshing the existing local source installation."
-  fi
-
-  if [ "$NON_INTERACTIVE" != "Y" ]; then
-    printf '\nChoose components. Press Enter to accept each default.\n' >&3
-    INSTALL_WEB_UI=$(ask "Install the Web UI?" "$INSTALL_WEB_UI")
-    INSTALL_REDIS=$(ask "Enable Redis?" "$INSTALL_REDIS")
-    if [ "$MN_BUILD_MEMBRANE" != "Y" ]; then
-      INSTALL_CONTEXT_ENGINE=$(ask "Enable the Membrane context engine?" "$INSTALL_CONTEXT_ENGINE")
-    fi
-    INSTALL_SKILLS=$(ask "Install optional local skills?" "$INSTALL_SKILLS")
-    INSTALL_OPENSHELL=$(ask "Enable OpenShell sandbox workers?" "$INSTALL_OPENSHELL")
-    START_NOW=$(ask "Start the runtime after installation?" "$START_NOW")
-  fi
-
-  mn_print_install_summary
-  mn_print_stage "Checking requirements"
-  resolve_python_runtime
-  print_step "Checking dependencies"
-  resolve_python_runtime
-
-  if [ "$INSTALL_OPENSHELL" = "Y" ] && ! command -v openshell >/dev/null 2>&1; then
-    require_cmd curl
-  fi
-  if [ "$INSTALL_CONTEXT_ENGINE" = "Y" ]; then
-    require_dir "$MEMBRANE_DIR" "Membrane context engine"
-    require_file "$MEMBRANE_DIR/Dockerfile" "Membrane Dockerfile"
-  fi
-
-  print_step "Dependencies look good."
-
-  mn_print_stage "Installing components"
-  print_step "Preparing local install state"
-  mkdir -p "$INSTALL_DIR" "$BIN_DIR" "$INSTALL_DIR/.pids" "$INSTALL_DIR/.logs"
-
-  if [ -d "$BLUEPRINTS_DIR" ]; then replace_symlink "$BLUEPRINTS_DIR" "$INSTALL_DIR/blueprints"; fi
-  if [ -d "$SKILLS_DIR" ]; then replace_symlink "$SKILLS_DIR" "$INSTALL_DIR/skills"; fi
-  if [ -d "$DOCS_DIR" ]; then replace_symlink "$DOCS_DIR" "$INSTALL_DIR/docs"; fi
-  if [ -d "$SYSTEM_TESTS_DIR" ]; then replace_symlink "$SYSTEM_TESTS_DIR" "$INSTALL_DIR/system-tests"; fi
-  if [ -d "$MEMBRANE_DIR" ]; then replace_symlink "$MEMBRANE_DIR" "$INSTALL_DIR/Membrane"; fi
-  replace_symlink "$CORE_DIR" "$INSTALL_DIR/core-source"
-  replace_symlink "$CLI_DIR" "$INSTALL_DIR/cli-source"
-  replace_symlink "$API_DIR" "$INSTALL_DIR/api-source"
-  replace_symlink "$PY_SDK_DIR" "$INSTALL_DIR/python-sdk-source"
-  write_local_install_metadata
-  print_step "Writing Docker Compose runtime configuration"
-  write_runtime_compose_files
-  print_detail "Local component links: ${INSTALL_DIR}"
-
-  print_step "Building MirrorNeuron Core Docker image from local source"
-  (
-    cd "$CORE_DIR"
-    DOCKER_BUILDKIT="${DOCKER_BUILDKIT:-1}" mn_run_docker_build -t mirror-neuron-core:latest .
-  )
-  print_detail "Built local core image: mirror-neuron-core:latest"
-
-  function require_local_cli_target_executables() {
-    local missing="N"
-    if [ ! -x "$VENV_DIR/bin/mn" ]; then
-      print_error "Expected executable mn CLI target was not created: $VENV_DIR/bin/mn"
-      missing="Y"
-    fi
-    if [ ! -x "$VENV_DIR/bin/mn-api" ]; then
-      print_error "Expected executable mn-api target was not created: $VENV_DIR/bin/mn-api"
-      missing="Y"
-    fi
-    if [ "$missing" = "Y" ]; then
-      print_error "Local Python install did not produce the required command targets; leaving command symlinks unchanged."
-      exit 1
-    fi
-  }
-
-  function validate_local_python_component_imports() {
-    local log_dir="${TMPDIR:-/tmp}/mirror_neuron_install"
-    local log_file="${log_dir}/validate-local-python-imports.$$.log"
-    mkdir -p "$log_dir"
-
-    if "$VENV_DIR/bin/python" -c \
-      'import mn_sdk; import mn_cli.main; import mn_api.main' \
-      >"$log_file" 2>&1; then
-      return 0
-    fi
-
-    print_error "Local SDK, CLI, and API source checkouts are not import-compatible."
-    print_error "Update all sibling repositories to matching revisions, then rerun install.sh."
-    print_error "Details: $log_file"
-    if [ "$MN_INSTALL_VERBOSE" = "Y" ]; then
-      tail -n 20 "$log_file" >&3 2>/dev/null || true
-    fi
-    return 1
-  }
-
-  function install_local_editable_python_packages() {
-    local -a editable_requirements=(-e "${PY_SDK_DIR}")
-    local component_pyproject skill_pyproject agent_pyproject
-    local agents_root="${MN_AGENTS_ROOT:-$AGENTS_DIR}"
-    # Local mode must keep the complete SDK component family on source paths.
-    # Otherwise pip can resolve a CLI/API dependency (for example MCP) from GAR
-    # even though its sibling checkout is present, or fail when it is unpublished.
-    for component_pyproject in "$PY_SDK_DIR"/packages/*/pyproject.toml; do
-      [ -f "$component_pyproject" ] || continue
-      editable_requirements+=(-e "$(dirname "$component_pyproject")")
-    done
-    editable_requirements+=(-e "$CLI_DIR" -e "$API_DIR")
-    if [ "$INSTALL_CONTEXT_ENGINE" = "Y" ]; then
-      editable_requirements+=(-e "$MEMBRANE_DIR/mn-context-engine-python-sdk")
-    fi
-    # Block compilation fingerprints its selected default implementations before
-    # isolated worker preparation, including the supervised-service agent.
-    for agent_pyproject in "$agents_root"/*/pyproject.toml; do
-      [ -f "$agent_pyproject" ] || continue
-      editable_requirements+=(-e "$(dirname "$agent_pyproject")")
-    done
-    if [ "$INSTALL_SKILLS" = "Y" ]; then
-      for skill_pyproject in "$SKILLS_DIR"/*/pyproject.toml; do
-        [ -f "$skill_pyproject" ] || continue
-        editable_requirements+=(-e "$(dirname "$skill_pyproject")")
-      done
-    fi
-    # One resolution transaction selects local components over registry versions.
-    "$VENV_DIR/bin/pip" install "${editable_requirements[@]}"
-  }
-
-  VENV_BACKUP_DIR=""
-  VENV_INSTALL_OK="N"
-  function restore_local_venv_backup_on_failure() {
-    if [ "$VENV_INSTALL_OK" = "Y" ]; then
-      if [ -n "$VENV_BACKUP_DIR" ]; then
-        rm -rf "$VENV_BACKUP_DIR"
-      fi
-      return
-    fi
-
-    rm -rf "$VENV_DIR"
-    if [ -n "$VENV_BACKUP_DIR" ] && { [ -e "$VENV_BACKUP_DIR" ] || [ -L "$VENV_BACKUP_DIR" ]; }; then
-      mv "$VENV_BACKUP_DIR" "$VENV_DIR"
-      print_error "Local Python install failed; restored the previous virtual environment at $VENV_DIR."
-    fi
-  }
-
-  if [ -e "$VENV_DIR" ] || [ -L "$VENV_DIR" ]; then
-    VENV_BACKUP_DIR="${VENV_DIR}.backup.$$"
-    rm -rf "$VENV_BACKUP_DIR"
-    mv "$VENV_DIR" "$VENV_BACKUP_DIR"
-  fi
-  trap 'restore_local_venv_backup_on_failure; mn_reset_release_lock' EXIT
-
-  print_step "Installing Python components from local source"
-  (
-    mn_run_logged "local Python virtual environment" "$MN_PYTHON_BIN" -m venv "$VENV_DIR"
-    mn_run_logged "pip upgrade" "$VENV_DIR/bin/pip" install --upgrade pip
-    mn_run_logged "local editable Python packages" install_local_editable_python_packages
-  ) &
-  spinner $! "Installing local editable Python packages"
-  require_local_cli_target_executables
-  validate_local_python_component_imports
-  VENV_INSTALL_OK="Y"
-  if [ -n "$VENV_BACKUP_DIR" ]; then
-    rm -rf "$VENV_BACKUP_DIR"
-  fi
-  trap mn_reset_release_lock EXIT
-
-  if [ "$INSTALL_WEB_UI" = "Y" ]; then
-    print_step "Preparing local Web UI source for Docker Compose"
-    if [ -e "$UI_LINK_DIR" ] || [ -L "$UI_LINK_DIR" ]; then
-      rm -rf "$UI_LINK_DIR"
-    fi
-    replace_symlink "$WEB_UI_DIR" "$UI_LINK_DIR"
-    replace_symlink "$WEB_UI_DIR" "$INSTALL_DIR/web-ui-source"
-  fi
-
-  mn_configure_installed_runtime
-  mn_print_stage "Configuring commands and services"
-  if [ "$INSTALL_REDIS" = "Y" ] || [ "$INSTALL_CONTEXT_ENGINE" = "Y" ] || [ "$INSTALL_OPENSHELL" = "Y" ] || [ "$INSTALL_WEB_UI" = "Y" ]; then
-    if [ "$START_NOW" = "Y" ]; then
-      prepare_runtime_compose_sidecars
-      print_detail "Docker services are prepared; automatic startup uses the installed runtime lifecycle entry point."
-    else
-      if [ "$INSTALL_CONTEXT_ENGINE" = "Y" ]; then
-        mn_prepare_membrane_image
-      fi
-      print_detail "Services are configured and remain stopped (--no-start)."
-    fi
-  fi
-
-  print_step "Creating command symlinks"
-  require_local_cli_target_executables
-  rm -f "$BIN_DIR/mn" "$BIN_DIR/mn-api" "$INSTALL_DIR/mn"
-  replace_symlink "$VENV_DIR/bin/mn" "$BIN_DIR/mn"
-  replace_symlink "$VENV_DIR/bin/mn-api" "$BIN_DIR/mn-api"
-  replace_symlink "$VENV_DIR/bin/mn" "$INSTALL_DIR/mn"
-  print_detail "Command links: ${BIN_DIR}"
-
-  ensure_shell_profile_exports
-
-  if [ "$START_NOW" = "Y" ]; then
-    mn_print_stage "Starting MirrorNeuron services"
-    "$VENV_DIR/bin/mn" runtime stop >/dev/null 2>&1 || true
-    mn_prepare_openshell_gateway_for_start
-    mn_run_runtime_start_command "$BIN_DIR/mn-runtime" start || return 1
-    if [ "$INSTALL_OPENSHELL" = "Y" ]; then
-      wait_for_openshell_worker_service
-    fi
-    print_step "MirrorNeuron services are running."
-  fi
-
-  print_detail "Core image: mirror-neuron-core:latest (${CORE_DIR})"
-  print_detail "CLI/API: editable installs from the local workspace"
-  print_detail "State: ${INSTALL_DIR}"
-  print_detail "Cookie: ${INSTALL_DIR}/erlang.cookie"
-  if [ "$INSTALL_WEB_UI" = "Y" ]; then
-    print_detail "Web UI source: ${WEB_UI_DIR} (built inside Docker Compose)"
-  fi
-  if [ "$INSTALL_CONTEXT_ENGINE" = "Y" ]; then
-    print_detail "Membrane: ${MEMBRANE_DIR} (${MN_CONTEXT_ADDR:-localhost:50052})"
-  fi
-  print_detail "Rebuild after Elixir changes: ${SCRIPT_DIR}/install.sh --mode local --no-web-ui --no-skills"
-
+  mn_install_client_stage
   mn_print_install_complete
 }
 
 run_install_binary() {
-  #!/usr/bin/env bash
-
-  set -euo pipefail
-
-  # Keep installer output visible even when a subcommand redirects stdout/stderr.
-  exec 3>&1
-
   # Never let pip block the installer by asking for input.
   export PIP_NO_INPUT="${PIP_NO_INPUT:-1}"
 
@@ -6353,27 +3015,23 @@ run_install_binary() {
   RUNTIME_COMPOSE_TEMPLATE="${MN_RUNTIME_COMPOSE_TEMPLATE:-}"
   RUNTIME_COMPOSE_FILE="${INSTALL_DIR}/docker-compose.yml"
   RUNTIME_COMPOSE_ENV="${INSTALL_DIR}/docker-compose.env"
-  CORE_REPO="${MN_CORE_REPO:-MirrorNeuronLab/MirrorNeuron}"
   INSTALL_VERSION="${MN_INSTALL_VERSION:-}"
   CORE_RELEASE_TAG=""
   CORE_INSTALL_VERSION="${MN_CORE_VERSION:-}"
-  PYTHON_SDK_INSTALL_VERSION="${MN_PYTHON_SDK_VERSION:-}"
+  SDK_INSTALL_VERSION="${MN_SDK_VERSION:-}"
   CLI_INSTALL_VERSION="${MN_CLI_VERSION:-}"
   API_INSTALL_VERSION="${MN_API_VERSION:-}"
   WEB_UI_INSTALL_VERSION="${MN_WEB_UI_VERSION:-}"
-  DEFAULT_PYTHON_SDK_INSTALL_VERSION="$MN_DEFAULT_PYTHON_SDK_VERSION"
   DEFAULT_CLI_INSTALL_VERSION="$MN_DEFAULT_CLI_VERSION"
   DEFAULT_API_INSTALL_VERSION="$MN_DEFAULT_API_VERSION"
   DEFAULT_WEB_UI_INSTALL_VERSION="$MN_DEFAULT_WEB_UI_VERSION"
   CORE_IMAGE="${MN_CORE_IMAGE:-}"
   CORE_GAR_PROJECT="${MN_CORE_GAR_PROJECT:-$MN_DEFAULT_CORE_GAR_PROJECT}"
   CORE_GAR_LOCATION="${MN_CORE_GAR_LOCATION:-$MN_DEFAULT_CORE_GAR_LOCATION}"
-  CORE_GAR_DOCKER_REPOSITORY="${MN_CORE_GAR_DOCKER_REPOSITORY:-$MN_DEFAULT_CORE_GAR_DOCKER_REPOSITORY}"
-  CORE_GAR_DOCKER_IMAGE_NAME="${MN_CORE_GAR_DOCKER_IMAGE_NAME:-$MN_DEFAULT_CORE_GAR_DOCKER_IMAGE_NAME}"
+  CORE_GAR_REPOSITORY="${MN_CORE_GAR_DOCKER_REPOSITORY:-$MN_DEFAULT_CORE_GAR_DOCKER_REPOSITORY}"
+  CORE_GAR_IMAGE_NAME="${MN_CORE_GAR_DOCKER_IMAGE_NAME:-$MN_DEFAULT_CORE_GAR_DOCKER_IMAGE_NAME}"
   MN_PACKAGE_VERSION=""
-  MN_PYTHON_SDK_PACKAGE_VERSION=""
-  MEMBRANE_DIR="${MN_MEMBRANE_DIR:-${INSTALL_DIR}/Membrane}"
-  MN_AGENTS_ROOT="${MN_AGENTS_ROOT:-}"
+  MN_MOTIFS_ROOT="${MN_MOTIFS_ROOT:-}"
   PACKAGE_INDEX_FILE="${MN_PACKAGE_INDEX_FILE:-}"
   PACKAGE_INDEX_VERSION="${MN_PACKAGE_INDEX_VERSION:-}"
   MN_GAR_PROJECT="${MN_GAR_PROJECT:-}"
@@ -6387,15 +3045,9 @@ run_install_binary() {
   MN_HOST_SHARED_STORAGE_ROOT="${MN_HOST_SHARED_STORAGE_ROOT:-${MN_HOST_SHARED_ARTIFACT_ROOT:-${MN_HOST_HOME_DIR}/shared}}"
   MN_SYNCTHING_ENABLED="${MN_SYNCTHING_ENABLED:-auto}"
   MN_SYNCTHING_IMAGE="${MN_SYNCTHING_IMAGE:-$MN_DEFAULT_SYNCTHING_IMAGE}"
-  MN_SYNCTHING_GUI_PORT="${MN_SYNCTHING_GUI_PORT:-58384}"
-  MN_SYNCTHING_SYNC_PORT="${MN_SYNCTHING_SYNC_PORT:-22000}"
   MN_SYNCTHING_RESCAN_INTERVAL_SECONDS="${MN_SYNCTHING_RESCAN_INTERVAL_SECONDS:-3600}"
   MN_BLUEPRINT_PYTHON_ENVS_DIR="${MN_BLUEPRINT_PYTHON_ENVS_DIR:-}"
-  MN_HOST_OPENSHELL_CONFIG_DIR="${OPENSHELL_CONTAINER_CONFIG_DIR:-${INSTALL_DIR}/.config/openshell-mirror-neuron}"
   MN_HOST_OPENSHELL_STATE_DIR="${MN_HOST_OPENSHELL_STATE_DIR:-${INSTALL_DIR}/openshell-state}"
-  OPENSHELL_GATEWAY_USER="${OPENSHELL_GATEWAY_USER:-$(id -u):$(id -g)}"
-  MN_DYNAMIC_REDIS_PORT_START="${MN_DYNAMIC_REDIS_PORT_START:-56379}"
-  MN_DYNAMIC_REDIS_PORT_END="${MN_DYNAMIC_REDIS_PORT_END:-56478}"
   INSTALL_METADATA_FILE="${INSTALL_DIR}/install_metadata.json"
   MN_MANAGED_PYTHON="${MN_MANAGED_PYTHON:-1}"
   MN_MANAGED_PYTHON_VERSION="${MN_MANAGED_PYTHON_VERSION:-$MN_DEFAULT_MANAGED_PYTHON_VERSION}"
@@ -6407,54 +3059,46 @@ run_install_binary() {
   INSTALL_WEB_UI="Y"
   INSTALL_REDIS="Y"
   INSTALL_CONTEXT_ENGINE="Y"
-  INSTALL_OPENSHELL="Y"
-  INSTALL_PYTHON_SDK="Y"
-  INSTALL_AGENTS="Y"
+  MN_OPENSHELL_MODE="${MN_OPENSHELL_MODE:-lazy}"
   INSTALL_CLI="Y"
   INSTALL_API="Y"
   START_NOW="Y"
   REINSTALL="Y"
-  NON_INTERACTIVE="Y"
 
   function usage() {
     local script_name="${MN_INSTALL_SCRIPT_NAME:-$(basename "$0")}"
     cat >&3 <<EOF
 Usage: ./$script_name [options]
 
-Installs MirrorNeuron from released artifacts and packages. Use through --mode binary.
+Installs MirrorNeuron from released artifacts and packages. Choose components with the options below.
 
 Options:
-  --version TAG                 Install this release version. Default: ${MN_DEFAULT_INSTALL_VERSION}.
-  --yes                         Run non-interactively with defaults and flags. This is the default.
+  --version TAG                 Installer label (client-only: artifact version). Default: ${MN_DEFAULT_INSTALL_VERSION}.
+  --yes                         Use component defaults and require non-interactive sudo.
   --interactive                 Ask each install question before proceeding.
   --reset                       Permanently clear runtime data first; requires typing YES.
   -v, --verbose                 Show installation details and command paths.
   --no-reinstall                Keep an existing install instead of overwriting it.
-  --web-ui / --no-web-ui        Enable or skip the Web UI Compose service.
-  --redis / --no-redis          Enable or skip Redis Docker setup.
+  --web-ui / --no-web-ui        Enable or skip the native Web UI.
+  --redis / --no-redis          Enable or skip Redis Podman setup.
   --context-engine / --no-context-engine
                                 Enable or skip Membrane context engine setup.
-  --build-membrane              Local mode: build Membrane source instead of pulling GAR.
-                                Ignored in github/binary modes. Source: MN_MEMBRANE_DIR
-                                or the sibling Membrane checkout.
-  --openshell / --no-openshell  Enable or skip OpenShell gateway setup.
+  --openshell / --no-openshell  Allow or disable on-demand OpenShell workers.
   --syncthing / --no-syncthing  Enable or skip Syncthing shared-storage replication.
   --start / --no-start          Start or skip starting MirrorNeuron after install.
 
-Python component options:
-  --python-components LIST      Install only these components: sdk,agents,cli,api.
+Client component options:
+  --python-components LIST      Install only these client components: cli,api.
                                 Use all or none as shortcuts.
-  --python-sdk / --no-python-sdk
-  --agents / --no-agents        Install or skip indexed agent packages from the configured pip index.
   --cli / --no-cli
   --api / --no-api
 
-Release/source options:
-  --version TAG                 Set the common default release for all components.
+Release options:
+  --version TAG                 Full installs retain this script's independent component pins.
   --core-version TAG            Pin MirrorNeuron core. Env: MN_CORE_VERSION.
-  --python-sdk-version TAG      Pin mirrorneuron-python-sdk. Env: MN_PYTHON_SDK_VERSION.
-  --cli-version TAG             Pin mirrorneuron-cli. Env: MN_CLI_VERSION.
-  --api-version TAG             Pin mirrorneuron-api. Env: MN_API_VERSION.
+  --sdk-version TAG             Pin mn-sdk. Env: MN_SDK_VERSION. Default: ${MN_DEFAULT_SDK_VERSION}.
+  --cli-version TAG             Pin the mn Wasm CLI. Env: MN_CLI_VERSION.
+  --api-version TAG             Pin the mn-api Wasm component. Env: MN_API_VERSION.
   --web-ui-version TAG          Pin mirrorneuron-web-ui. Env: MN_WEB_UI_VERSION.
   --gar-project PROJECT         Same as MN_GAR_PROJECT. Overrides the default public package index.
   --gar-location LOCATION       Same as MN_GAR_LOCATION. Default: us-central1.
@@ -6464,19 +3108,18 @@ Release/source options:
   --python PATH                 Same as MN_PYTHON. Must match Python ${MN_MANAGED_PYTHON_VERSION}.x.
   --no-managed-python           Do not use uv to install a private Python runtime.
   MN_HOME=/path                 Override the runtime state directory. Defaults to ${HOME}/.mn.
-  MN_AGENTS_ROOT=/path          Optional local development override for packaged agent discovery.
   -h, --help                    Show this help.
 
 Examples:
   ./$script_name --no-web-ui
   ./$script_name --version ${MN_DEFAULT_INSTALL_VERSION}
   ./$script_name --interactive
-  ./$script_name --no-web-ui --python-components sdk,api
+  ./$script_name --no-web-ui --python-components api
   ./$script_name --gar-project my-gcp-project --gar-repository agent-skills
   ./$script_name --python-index-url https://us-central1-python.pkg.dev/my-gcp-project/agent-skills/simple/
   MN_PYTHON=/opt/homebrew/bin/python${MN_MANAGED_PYTHON_VERSION} ./$script_name
   ./$script_name --version ${MN_DEFAULT_INSTALL_VERSION} --no-web-ui
-  ./$script_name --core-version ${MN_DEFAULT_INSTALL_VERSION} --python-sdk-version ${MN_DEFAULT_INSTALL_VERSION} --cli-version ${MN_DEFAULT_INSTALL_VERSION} --api-version ${MN_DEFAULT_INSTALL_VERSION} --web-ui-version ${MN_DEFAULT_INSTALL_VERSION}
+  ./$script_name --core-version ${MN_DEFAULT_INSTALL_VERSION} --sdk-version ${MN_DEFAULT_SDK_VERSION} --cli-version ${MN_DEFAULT_INSTALL_VERSION} --api-version ${MN_DEFAULT_INSTALL_VERSION} --web-ui-version ${MN_DEFAULT_INSTALL_VERSION}
 EOF
   }
 
@@ -6485,8 +3128,6 @@ EOF
     local component
     local -a components
 
-    INSTALL_PYTHON_SDK="N"
-    INSTALL_AGENTS="N"
     INSTALL_CLI="N"
     INSTALL_API="N"
 
@@ -6495,18 +3136,10 @@ EOF
       component="$(echo "$component" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
       case "$component" in
       all)
-        INSTALL_PYTHON_SDK="Y"
-        INSTALL_AGENTS="Y"
         INSTALL_CLI="Y"
         INSTALL_API="Y"
         ;;
-      agent | agents)
-        INSTALL_AGENTS="Y"
-        ;;
       none) ;;
-      sdk | python-sdk)
-        INSTALL_PYTHON_SDK="Y"
-        ;;
       cli)
         INSTALL_CLI="Y"
         ;;
@@ -6515,7 +3148,7 @@ EOF
         ;;
       "") ;;
       *)
-        print_error "Unknown Python component: $component"
+        print_error "Unknown client component: $component"
         usage
         exit 1
         ;;
@@ -6525,8 +3158,6 @@ EOF
 
   while [ "$#" -gt 0 ]; do
     case "$1" in
-    --yes | -y) NON_INTERACTIVE="Y" ;;
-    --interactive) NON_INTERACTIVE="N" ;;
     --no-reinstall) REINSTALL="N" ;;
     --web-ui) INSTALL_WEB_UI="Y" ;;
     --no-web-ui) INSTALL_WEB_UI="N" ;;
@@ -6534,16 +3165,12 @@ EOF
     --no-redis) INSTALL_REDIS="N" ;;
     --context-engine) INSTALL_CONTEXT_ENGINE="Y" ;;
     --no-context-engine) INSTALL_CONTEXT_ENGINE="N" ;;
-    --openshell) INSTALL_OPENSHELL="Y" ;;
-    --no-openshell) INSTALL_OPENSHELL="N" ;;
+    --openshell) MN_OPENSHELL_MODE=lazy ;;
+    --no-openshell) MN_OPENSHELL_MODE=disabled ;;
     --syncthing) MN_SYNCTHING_ENABLED="auto" ;;
     --no-syncthing) MN_SYNCTHING_ENABLED="0" ;;
     --start) START_NOW="Y" ;;
     --no-start) START_NOW="N" ;;
-    --python-sdk) INSTALL_PYTHON_SDK="Y" ;;
-    --no-python-sdk) INSTALL_PYTHON_SDK="N" ;;
-    --agents) INSTALL_AGENTS="Y" ;;
-    --no-agents) INSTALL_AGENTS="N" ;;
     --cli) INSTALL_CLI="Y" ;;
     --no-cli) INSTALL_CLI="N" ;;
     --api) INSTALL_API="Y" ;;
@@ -6572,17 +3199,17 @@ EOF
     --core-version=*)
       CORE_INSTALL_VERSION="${1#*=}"
       ;;
-    --python-sdk-version)
+    --sdk-version)
       shift
       if [ "$#" -eq 0 ]; then
-        print_error "--python-sdk-version requires a release tag such as ${MN_DEFAULT_INSTALL_VERSION}."
+        print_error "--sdk-version requires a release tag such as ${MN_DEFAULT_SDK_VERSION}."
         usage
         exit 1
       fi
-      PYTHON_SDK_INSTALL_VERSION="$1"
+      SDK_INSTALL_VERSION="$1"
       ;;
-    --python-sdk-version=*)
-      PYTHON_SDK_INSTALL_VERSION="${1#*=}"
+    --sdk-version=*)
+      SDK_INSTALL_VERSION="${1#*=}"
       ;;
     --cli-version)
       shift
@@ -6722,7 +3349,6 @@ EOF
 
   function finalize_binary_install_version() {
     # Only explicit component overrides may replace a snapshot's package pins.
-    MN_PYTHON_SDK_VERSION_OVERRIDE="${PYTHON_SDK_INSTALL_VERSION#v}"
     MN_CLI_VERSION_OVERRIDE="${CLI_INSTALL_VERSION#v}"
     MN_API_VERSION_OVERRIDE="${API_INSTALL_VERSION#v}"
     if [ -z "$INSTALL_VERSION" ] && [ -n "$CORE_INSTALL_VERSION" ]; then
@@ -6733,14 +3359,18 @@ EOF
 
     # Each component uses its explicit pin from the current release contract.
     CORE_INSTALL_VERSION="${CORE_INSTALL_VERSION:-$MN_DEFAULT_CORE_VERSION}"
-    PYTHON_SDK_INSTALL_VERSION="${PYTHON_SDK_INSTALL_VERSION:-$DEFAULT_PYTHON_SDK_INSTALL_VERSION}"
+    SDK_INSTALL_VERSION="v$(printf '%s' "${SDK_INSTALL_VERSION:-$MN_DEFAULT_SDK_VERSION}" | sed 's/^v//')"
+    MOTIFS_INSTALL_VERSION="v$(printf '%s' "${MN_MOTIFS_VERSION:-$MN_DEFAULT_MOTIFS_VERSION}" | sed 's/^v//')"
+    SKILLS_WASM_INSTALL_VERSION="v$(printf '%s' "${MN_SKILLS_WASM_VERSION:-$MN_DEFAULT_SKILLS_WASM_VERSION}" | sed 's/^v//')"
     CLI_INSTALL_VERSION="${CLI_INSTALL_VERSION:-$DEFAULT_CLI_INSTALL_VERSION}"
     API_INSTALL_VERSION="${API_INSTALL_VERSION:-$DEFAULT_API_INSTALL_VERSION}"
     WEB_UI_INSTALL_VERSION="${WEB_UI_INSTALL_VERSION:-$DEFAULT_WEB_UI_INSTALL_VERSION}"
     PACKAGE_INDEX_VERSION="${PACKAGE_INDEX_VERSION:-$MN_DEFAULT_AGENT_PACKAGE_INDEX_VERSION}"
     MN_INSTALL_SUPPORT_VERSION="${MN_INSTALL_SUPPORT_VERSION:-$MN_DEFAULT_INSTALL_SUPPORT_VERSION}"
     mn_validate_version_tag_or_exit "$CORE_INSTALL_VERSION"
-    mn_validate_version_tag_or_exit "$PYTHON_SDK_INSTALL_VERSION"
+    mn_validate_version_tag_or_exit "$SDK_INSTALL_VERSION"
+    mn_validate_version_tag_or_exit "$MOTIFS_INSTALL_VERSION"
+    mn_validate_version_tag_or_exit "$SKILLS_WASM_INSTALL_VERSION"
     mn_validate_version_tag_or_exit "$CLI_INSTALL_VERSION"
     mn_validate_version_tag_or_exit "$API_INSTALL_VERSION"
     mn_validate_version_tag_or_exit "$WEB_UI_INSTALL_VERSION"
@@ -6748,8 +3378,6 @@ EOF
     mn_validate_version_tag_or_exit "$MN_INSTALL_SUPPORT_VERSION"
     MN_INSTALL_VERSION="$INSTALL_VERSION"
     CORE_RELEASE_TAG="$CORE_INSTALL_VERSION"
-    MN_PYTHON_SDK_PACKAGE_VERSION="$(mn_package_version_from_tag "$PYTHON_SDK_INSTALL_VERSION")"
-    MN_PACKAGE_VERSION="$MN_PYTHON_SDK_PACKAGE_VERSION"
     MN_WEB_UI_PACKAGE_VERSION="${MN_WEB_UI_PACKAGE_VERSION:-$(mn_web_ui_package_version_from_tag "$WEB_UI_INSTALL_VERSION")}"
     RUNTIME_COMPOSE_TEMPLATE="${RUNTIME_COMPOSE_TEMPLATE:-${SCRIPT_DIR}/install_support/${MN_INSTALL_SUPPORT_VERSION}/docker-compose.yml}"
     PACKAGE_INDEX_FILE="${PACKAGE_INDEX_FILE:-${SCRIPT_DIR}/install_support/${PACKAGE_INDEX_VERSION}/package-index/python-packages.toml}"
@@ -6776,26 +3404,9 @@ EOF
     fi
   }
 
-  function try_quiet() {
-    local label="$1"
-    shift
-    local log_dir="${TMPDIR:-/tmp}/mirror_neuron_install"
-    mkdir -p "$log_dir"
-    LAST_LOG_FILE="${log_dir}/${label//[^A-Za-z0-9_.-]/_}.$$.log"
-
-    "$@" >"$LAST_LOG_FILE" 2>&1
-  }
-
   function require_cmd() {
     if ! command -v "$1" >/dev/null 2>&1; then
       print_error "'$1' is required but not installed."
-      exit 1
-    fi
-  }
-
-  function require_file() {
-    if [ ! -f "$1" ]; then
-      print_error "$2 is required but was not found at $1."
       exit 1
     fi
   }
@@ -7030,14 +3641,6 @@ EOF
     exit 1
   }
 
-  function should_install_python_packages() {
-    [ "$INSTALL_PYTHON_SDK" = "Y" ] ||
-      [ "$INSTALL_AGENTS" = "Y" ] ||
-      [ "$INSTALL_CLI" = "Y" ] ||
-      [ "$INSTALL_API" = "Y" ] ||
-      [ "$INSTALL_CONTEXT_ENGINE" = "Y" ]
-  }
-
   function validate_selections() {
 
     if [ "$INSTALL_WEB_UI" = "Y" ] && [ "$INSTALL_API" != "Y" ]; then
@@ -7056,8 +3659,8 @@ EOF
     printf '%s-docker.pkg.dev/%s/%s/%s:%s' \
       "$CORE_GAR_LOCATION" \
       "$CORE_GAR_PROJECT" \
-      "$CORE_GAR_DOCKER_REPOSITORY" \
-      "$CORE_GAR_DOCKER_IMAGE_NAME" \
+      "$CORE_GAR_REPOSITORY" \
+      "$CORE_GAR_IMAGE_NAME" \
       "$tag"
   }
 
@@ -7074,9 +3677,9 @@ EOF
       exit 1
     fi
 
-    image_version="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$image" 2>/dev/null || true)"
-    image_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image" 2>/dev/null || true)"
-    image_digest="$(docker image inspect --format '{{ index .RepoDigests 0 }}' "$image" 2>/dev/null || true)"
+    image_version="$(podman image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$image" 2>/dev/null || true)"
+    image_revision="$(podman image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image" 2>/dev/null || true)"
+    image_digest="$(podman image inspect --format '{{ index .RepoDigests 0 }}' "$image" 2>/dev/null || true)"
     image_digest="${image_digest##*@}"
 
     if [ "$image_version" != "$tag" ]; then
@@ -7088,7 +3691,7 @@ EOF
       exit 1
     fi
 
-    docker image tag "$image" mirror-neuron-core:latest
+    if [ "${MN_CORE_STAGE_ONLY:-N}" != Y ]; then podman image tag "$image" mirror-neuron-core:latest; fi
     mkdir -p "$INSTALL_DIR"
     "$MN_PYTHON_BIN" - "$INSTALL_METADATA_FILE" "$tag" "$image" "$image_digest" "$image_revision" <<'PY_METADATA'
 import json, os, sys, tempfile
@@ -7111,232 +3714,8 @@ PY_METADATA
     install_core_from_gar
   }
 
-  PIP_OWNED_INDEX_URL=""
-  PIP_DEPENDENCY_INDEX_ARGS=()
-
-  function normalize_python_distribution_name() {
-    "$MN_PYTHON_BIN" - "$1" <<'PY'
-import re
-import sys
-
-name = sys.argv[1].split("[", 1)[0].strip().lower()
-print(re.sub(r"[-_.]+", "_", name))
-PY
-  }
-
-  function bundled_wheel_for_requirement() {
-    local requirement="$1"
-    local package_part version dist_name wheel_dir wheel
-
-    case "$requirement" in
-    *"=="*) ;;
-    *) return 1 ;;
-    esac
-
-    package_part="${requirement%%==*}"
-    package_part="${package_part%%[*}"
-    version="${requirement#*==}"
-    version="${version%%[[:space:];,<>=!~]*}"
-    [ -n "$package_part" ] && [ -n "$version" ] || return 1
-
-    dist_name="$(normalize_python_distribution_name "$package_part")"
-    wheel_dir="${MN_BUNDLED_WHEEL_DIR:-${SCRIPT_DIR}/install_support/${INSTALL_VERSION}/python-wheels}"
-    [ -d "$wheel_dir" ] || return 1
-
-    wheel="$(find "$wheel_dir" -maxdepth 1 -type f -name "${dist_name}-${version}-*.whl" -print | head -n 1 || true)"
-    [ -n "$wheel" ] || return 1
-    printf '%s\n' "$wheel"
-  }
-
-  function resolve_python_index_url() {
-    local url="$MN_PIP_INDEX_URL"
-    if [ -z "$url" ]; then
-      if [ -n "$MN_GAR_PROJECT" ]; then
-        url="https://${MN_GAR_LOCATION}-python.pkg.dev/${MN_GAR_PROJECT}/${MN_GAR_REPOSITORY}/simple/"
-      else
-        url="$MN_DEFAULT_PIP_INDEX_URL"
-      fi
-    fi
-    case "$url" in
-    */) printf '%s' "$url" ;;
-    *) printf '%s/' "$url" ;;
-    esac
-  }
-
-  function prepare_pip_index_args() {
-    local index_url
-    index_url="$(resolve_python_index_url)"
-    PIP_OWNED_INDEX_URL="$index_url"
-    if [ -n "$MN_PIP_EXTRA_INDEX_URL" ]; then
-      PIP_DEPENDENCY_INDEX_ARGS=(
-        --index-url "$index_url"
-        --extra-index-url "$MN_PIP_EXTRA_INDEX_URL"
-      )
-    else
-      PIP_DEPENDENCY_INDEX_ARGS=(--index-url "$index_url")
-    fi
-  }
-
-  function indexed_requirements_for_group() {
-    local group="$1"
-    "$MN_PYTHON_BIN" - "$PACKAGE_INDEX_FILE" "$group" <<'PY'
-from __future__ import annotations
-
-import sys
-import tomllib
-from pathlib import Path
-
-index_file = Path(sys.argv[1])
-group = sys.argv[2]
-data = tomllib.loads(index_file.read_text())
-
-def requirement(package: dict) -> str:
-    name = package["name"]
-    extras = package.get("default_extras") or []
-    if extras:
-        name = f"{name}[{','.join(extras)}]"
-    version = str(package.get("version") or "").strip().lstrip("vV")
-    return f"{name}=={version}" if version else name
-
-for package in data.get("packages", []):
-    groups = package.get("installer_groups") or []
-    if group == "__binary_default__":
-        selected = bool(package.get("binary_default"))
-    else:
-        selected = group in groups
-    if selected:
-        print(requirement(package))
-PY
-  }
-
-  function install_indexed_group() {
-    local group="$1"
-    local requirement package_name package_version pinned_requirement label bundled_wheel dependency_requirement installed="N"
-    local dependency_links=()
-    while IFS= read -r requirement; do
-      [ -n "$requirement" ] || continue
-      package_name="$(printf '%s' "$requirement" | sed -E 's/\[.*$//; s/[<>=!~].*$//')"
-      package_version=""
-      case "$package_name" in
-      mirrorneuron-python-sdk) package_version="$MN_PYTHON_SDK_VERSION_OVERRIDE" ;;
-      mirrorneuron-cli) package_version="$MN_CLI_VERSION_OVERRIDE" ;;
-      mirrorneuron-api) package_version="$MN_API_VERSION_OVERRIDE" ;;
-      esac
-      if [ -n "$package_version" ]; then
-        pinned_requirement="${requirement%%[<>=!~]*}==${package_version}"
-      else
-        case "$requirement" in
-        *"=="* | *">="* | *"<="* | *"~="* | *"!="* | *">"* | *"<"*) pinned_requirement="$requirement" ;;
-        *) pinned_requirement="${requirement}==${MN_PACKAGE_VERSION}" ;;
-        esac
-      fi
-      label="$(printf '%s' "$pinned_requirement" | tr -c 'A-Za-z0-9_.-' '_')"
-      dependency_requirement="$pinned_requirement"
-      dependency_links=()
-      if bundled_wheel="$(bundled_wheel_for_requirement "$pinned_requirement")"; then
-        local wheel_extras=""
-        case "$pinned_requirement" in
-        *\[*\]*)
-          wheel_extras="[${pinned_requirement#*[}"
-          wheel_extras="${wheel_extras%%]*}]"
-          ;;
-        esac
-        dependency_requirement="${bundled_wheel}${wheel_extras}"
-        dependency_links=(--find-links "$(dirname "$bundled_wheel")")
-        run_quiet "install-${label}" "$VENV_DIR/bin/pip" install \
-          --no-deps --force-reinstall "${bundled_wheel}${wheel_extras}"
-      else
-        run_quiet "install-${label}" "$VENV_DIR/bin/pip" install \
-          --index-url "$PIP_OWNED_INDEX_URL" \
-          --no-deps --force-reinstall "$pinned_requirement"
-      fi
-      # Bash 3.2 treats empty arrays as unset under nounset; omit optional arguments.
-      run_quiet "dependencies-${label}" "$VENV_DIR/bin/pip" install \
-        "${PIP_DEPENDENCY_INDEX_ARGS[@]}" ${dependency_links[@]+"${dependency_links[@]}"} --constraint "$VENV_DIR/mn-release-constraints.txt" "$dependency_requirement"
-      installed="Y"
-    done < <(indexed_requirements_for_group "$group")
-    if [ "$installed" != "Y" ]; then
-      print_error "No packages in ${PACKAGE_INDEX_FILE} matched installer group '${group}'."
-      exit 1
-    fi
-  }
-
-  function install_indexed_group_if_available() {
-    local group="$1"
-    local description="$2"
-    if [ -n "$(indexed_requirements_for_group "$group")" ]; then
-      install_indexed_group "$group"
-    else
-      print_warning "No ${description} are listed in ${PACKAGE_INDEX_FILE}; skipping them for ${INSTALL_VERSION}."
-    fi
-  }
-
-  function install_python_packages() {
-    "$MN_PYTHON_BIN" -m venv "$VENV_DIR" >/dev/null 2>&1
-    run_quiet "pip-upgrade" "$VENV_DIR/bin/pip" install --upgrade pip
-    prepare_pip_index_args
-    "$MN_PYTHON_BIN" - "$PACKAGE_INDEX_FILE" "$MN_PYTHON_SDK_VERSION_OVERRIDE" \
-      "$MN_CLI_VERSION_OVERRIDE" "$MN_API_VERSION_OVERRIDE" >"$VENV_DIR/mn-release-constraints.txt" <<'PYTHON'
-import sys, tomllib
-names = ("mirrorneuron-python-sdk", "mirrorneuron-cli", "mirrorneuron-api")
-overrides = dict(zip(names, sys.argv[2:]))
-for package in tomllib.loads(open(sys.argv[1]).read())["packages"]:
-    version = overrides.get(package["name"]) or package["version"]
-    print(f"{package['name']}=={version}")
-PYTHON
-    if [ "$INSTALL_PYTHON_SDK" = "Y" ]; then
-      install_indexed_group sdk
-    fi
-    if [ "$MN_INSTALL_ROLE" != "client" ]; then
-      install_indexed_group runtime-node
-    fi
-    if [ "$INSTALL_CLI" = "Y" ]; then
-      install_indexed_group cli
-    fi
-    if [ "$INSTALL_API" = "Y" ]; then
-      install_indexed_group api
-    fi
-    if [ "$INSTALL_CONTEXT_ENGINE" = "Y" ]; then
-      install_indexed_group membrane-runtime
-    fi
-    if [ "$INSTALL_AGENTS" = "Y" ]; then
-      install_indexed_group_if_available agent "packaged agents"
-    fi
-    run_quiet "python-dependency-check" "$VENV_DIR/bin/pip" check
-  }
-
-  function setup_context_engine() {
-    remove_stale_runtime_containers_for_services context-engine-model membrane-context-engine
-    ensure_docker_model_runner
-    mn_prepare_membrane_image
-    runtime_compose up -d --no-build membrane-context-engine >/dev/null
-  }
-
-  function pull_context_engine_image() {
-    local image
-    image="$(read_env_value "$RUNTIME_COMPOSE_ENV" "MN_MEMBRANE_ENGINE_IMAGE")"
-    [ -n "$image" ] || image="$(read_env_value "$RUNTIME_COMPOSE_ENV" "ENGINE_IMAGE")"
-    [ -n "$image" ] || {
-      print_error "Membrane context-engine image is not configured."
-      return 1
-    }
-    case "$image" in
-    us-central1-docker.pkg.dev/mirrorneuron-public-packages/*)
-      if ! mn_pull_public_gar_image "$image"; then
-        print_error "Could not pull the public Membrane image from Google Artifact Registry."
-        return 1
-      fi
-      ;;
-    *)
-      runtime_compose pull membrane-context-engine
-      ;;
-    esac
-  }
-
   function compose_profiles() {
     local profiles=()
-    [ "$INSTALL_WEB_UI" = "Y" ] && profiles+=("web-ui")
-    [ "$INSTALL_OPENSHELL" = "Y" ] && profiles+=("openshell")
     [ "$INSTALL_CONTEXT_ENGINE" = "Y" ] && profiles+=("context")
     case "$(printf '%s' "$MN_SYNCTHING_ENABLED" | tr '[:upper:]' '[:lower:]')" in
     '' | 0 | false | no | n | off | disabled) ;;
@@ -7348,54 +3727,6 @@ PYTHON
     fi
     local IFS=,
     printf '%s' "${profiles[*]}"
-  }
-
-  function write_openshell_compose_config() {
-    local gateway_dir="${MN_HOST_OPENSHELL_CONFIG_DIR}/gateways/openshell"
-    local jwt_dir="${MN_HOST_OPENSHELL_STATE_DIR}/jwt"
-    mkdir -p "$gateway_dir"
-    mkdir -p "$jwt_dir"
-    if [ ! -s "${jwt_dir}/signing.pem" ] || [ ! -s "${jwt_dir}/public.pem" ] || [ ! -s "${jwt_dir}/kid" ]; then
-      generate_openshell_jwt_keys "$jwt_dir"
-    fi
-    printf 'openshell\n' >"${MN_HOST_OPENSHELL_CONFIG_DIR}/active_gateway"
-    cat >"${gateway_dir}/metadata.json" <<EOF
-{
-  "name": "openshell",
-  "gateway_endpoint": "http://openshell:${OPENSHELL_GATEWAY_PORT:-58080}",
-  "is_remote": false,
-  "gateway_port": ${OPENSHELL_GATEWAY_PORT:-58080}
-}
-EOF
-    cat >"${MN_HOST_OPENSHELL_STATE_DIR}/gateway.toml" <<EOF
-[openshell]
-version = 1
-
-[openshell.gateway]
-bind_address = "0.0.0.0:${OPENSHELL_GATEWAY_PORT:-58080}"
-log_level = "info"
-compute_drivers = ["docker"]
-sandbox_namespace = "mirror-neuron"
-default_image = "${OPENSHELL_SANDBOX_IMAGE:-$MN_DEFAULT_OPENSHELL_SANDBOX_IMAGE}"
-supervisor_image = "${OPENSHELL_SUPERVISOR_IMAGE:-$MN_DEFAULT_OPENSHELL_SUPERVISOR_IMAGE}"
-
-[openshell.gateway.gateway_jwt]
-signing_key_path = "${jwt_dir}/signing.pem"
-public_key_path = "${jwt_dir}/public.pem"
-kid_path = "${jwt_dir}/kid"
-gateway_id = "openshell"
-ttl_secs = 3600
-
-[openshell.gateway.auth]
-allow_unauthenticated_users = true
-
-[openshell.drivers.docker]
-default_image = "${OPENSHELL_SANDBOX_IMAGE:-$MN_DEFAULT_OPENSHELL_SANDBOX_IMAGE}"
-image_pull_policy = "IfNotPresent"
-sandbox_namespace = "mirror-neuron"
-grpc_endpoint = "http://openshell:${OPENSHELL_GATEWAY_PORT:-58080}"
-network_name = "${MN_DOCKER_NETWORK_NAME:-mirror-neuron-runtime}"
-EOF
   }
 
   function generate_mn_secret() {
@@ -7522,208 +3853,13 @@ EOF
 
   function resolve_redis_password() {
     local admin_token="$1"
-    local mn_env="${MN_ENV:-dev}"
     local password
-
-    case "$mn_env" in
-    prod | production)
-      password="$(derive_network_secret "$admin_token" "redis")"
-      mkdir -p "$INSTALL_DIR"
-      printf '%s\n' "$password" >"${INSTALL_DIR}/redis.password"
-      chmod 600 "${INSTALL_DIR}/redis.password" 2>/dev/null || true
-      printf '%s\n' "$password"
-      ;;
-    *)
-      printf '%s\n' "mirror_neuron_redis_dev"
-      ;;
-    esac
+    password="$(derive_network_secret "$admin_token" "redis")"
+    mkdir -p "$INSTALL_DIR"
+    printf '%s\n' "$password" >"${INSTALL_DIR}/redis.password"
+    chmod 600 "${INSTALL_DIR}/redis.password" 2>/dev/null || true
+    printf '%s\n' "$password"
   }
-
-  function read_env_value() {
-    local file="$1"
-    local key="$2"
-    [ -f "$file" ] || return 0
-    awk -F= -v key="$key" '$1 == key {print substr($0, index($0, "=") + 1); exit}' "$file"
-  }
-
-  function redis_probe_host() {
-    case "${1:-}" in
-    "" | 0.0.0.0 | :: | localhost) printf '127.0.0.1' ;;
-    *) printf '%s' "$1" ;;
-    esac
-  }
-
-  function redis_container_owns_port() {
-    local port="$1"
-    docker port mirror-neuron-redis 6379/tcp 2>/dev/null | awk -F: -v port="$port" '$NF == port {found=1} END {exit found ? 0 : 1}'
-  }
-
-  function redis_port_available() {
-    local host="$1"
-    local port="$2"
-    local probe_host
-    probe_host="$(redis_probe_host "$host")"
-
-    if redis_container_owns_port "$port"; then
-      return 0
-    fi
-    if (echo >"/dev/tcp/${probe_host}/${port}") >/dev/null 2>&1; then
-      return 1
-    fi
-    return 0
-  }
-
-  function resolve_redis_port() {
-    local bind_host="$1"
-    local persisted_port="$2"
-    local candidate
-
-    if [ -n "${MN_REDIS_PORT:-}" ]; then
-      candidate="$MN_REDIS_PORT"
-      if ! [[ "$candidate" =~ ^[0-9]+$ ]] || [ "$candidate" -lt 1 ] || [ "$candidate" -gt 65535 ]; then
-        print_error "MN_REDIS_PORT must be a TCP port between 1 and 65535."
-        exit 1
-      fi
-      if ! redis_port_available "$bind_host" "$candidate"; then
-        print_error "Redis port ${candidate} is already in use."
-        exit 1
-      fi
-      printf '%s\n' "$candidate"
-      return 0
-    fi
-
-    if [[ "$persisted_port" =~ ^[0-9]+$ ]] &&
-      [ "$persisted_port" -ge "$MN_DYNAMIC_REDIS_PORT_START" ] &&
-      [ "$persisted_port" -le "$MN_DYNAMIC_REDIS_PORT_END" ] &&
-      redis_port_available "$bind_host" "$persisted_port"; then
-      printf '%s\n' "$persisted_port"
-      return 0
-    fi
-
-    for candidate in $(seq "$MN_DYNAMIC_REDIS_PORT_START" "$MN_DYNAMIC_REDIS_PORT_END"); do
-      if redis_port_available "$bind_host" "$candidate"; then
-        printf '%s\n' "$candidate"
-        return 0
-      fi
-    done
-
-    print_error "No Redis port is available in ${MN_DYNAMIC_REDIS_PORT_START}-${MN_DYNAMIC_REDIS_PORT_END}."
-    exit 1
-  }
-
-  function resolve_docker_network_external() {
-    local network_name="$1"
-    local configured="${MN_DOCKER_NETWORK_EXTERNAL:-}"
-    local labels compose_project compose_network
-
-    if [ -n "$configured" ]; then
-      printf '%s\n' "$configured"
-      return 0
-    fi
-
-    if ! labels="$(docker network inspect -f '{{ index .Labels "com.docker.compose.project" }}|{{ index .Labels "com.docker.compose.network" }}' "$network_name" 2>/dev/null)"; then
-      printf 'false\n'
-      return 0
-    fi
-
-    compose_project="${labels%%|*}"
-    compose_network="${labels#*|}"
-    if [ "$compose_project" = "mirror-neuron" ] && [ "$compose_network" = "runtime" ]; then
-      printf 'false\n'
-    else
-      print_warning "Docker network ${network_name} already exists outside this Compose project; reusing it as an external network."
-      printf 'true\n'
-    fi
-  }
-
-  function resolve_openshell_gateway_bind_host() {
-    local network_name="$1"
-    local docker_os gateway
-
-    if [ -n "${OPENSHELL_GATEWAY_BIND_HOST:-}" ]; then
-      printf '%s\n' "$OPENSHELL_GATEWAY_BIND_HOST"
-      return 0
-    fi
-
-    docker_os="$(docker info --format '{{.OperatingSystem}}' 2>/dev/null | tr '[:upper:]' '[:lower:]' || true)"
-    if [ "$(uname -s)" = "Darwin" ] || [[ "$docker_os" == *"docker desktop"* ]]; then
-      printf '127.0.0.1\n'
-      return 0
-    fi
-
-    gateway="$(docker network inspect -f '{{ (index .IPAM.Config 0).Gateway }}' "$network_name" 2>/dev/null || true)"
-    printf '%s\n' "${gateway:-127.0.0.1}"
-  }
-
-  function reconcile_openshell_gateway_bind_host() {
-    local network_name="$1"
-    local desired_bind_host desired_endpoint current_bind_host current_endpoint tmp_env
-    desired_bind_host="$(resolve_openshell_gateway_bind_host "$network_name")"
-    desired_endpoint="${OPENSHELL_GATEWAY_ENDPOINT:-http://${desired_bind_host}:${OPENSHELL_GATEWAY_PORT:-58080}}"
-    current_bind_host="$(sed -n 's/^OPENSHELL_GATEWAY_BIND_HOST=//p' "$RUNTIME_COMPOSE_ENV" | tail -1)"
-    current_endpoint="$(sed -n 's/^OPENSHELL_GATEWAY_ENDPOINT=//p' "$RUNTIME_COMPOSE_ENV" | tail -1)"
-    if [ "$current_bind_host" = "$desired_bind_host" ] && [ "$current_endpoint" = "$desired_endpoint" ]; then
-      return 0
-    fi
-
-    tmp_env="${RUNTIME_COMPOSE_ENV}.tmp"
-    awk -v bind_host="$desired_bind_host" -v endpoint="$desired_endpoint" '
-        BEGIN { replaced_bind_host = 0; replaced_endpoint = 0 }
-        /^OPENSHELL_GATEWAY_BIND_HOST=/ {
-            if (!replaced_bind_host) print "OPENSHELL_GATEWAY_BIND_HOST=" bind_host
-            replaced_bind_host = 1
-            next
-        }
-        /^OPENSHELL_GATEWAY_ENDPOINT=/ {
-            if (!replaced_endpoint) print "OPENSHELL_GATEWAY_ENDPOINT=" endpoint
-            replaced_endpoint = 1
-            next
-        }
-        { print }
-        END {
-            if (!replaced_bind_host) print "OPENSHELL_GATEWAY_BIND_HOST=" bind_host
-            if (!replaced_endpoint) print "OPENSHELL_GATEWAY_ENDPOINT=" endpoint
-        }
-    ' "$RUNTIME_COMPOSE_ENV" >"$tmp_env"
-    mv "$tmp_env" "$RUNTIME_COMPOSE_ENV"
-    chmod 600 "$RUNTIME_COMPOSE_ENV" 2>/dev/null || true
-    if [ "$current_bind_host" != "$desired_bind_host" ]; then
-      mn_run_runtime_compose up -d --force-recreate openshell
-    fi
-  }
-
-  function wait_for_openshell_worker_service() {
-    local network_name="${MN_DOCKER_NETWORK_NAME:-mirror-neuron-runtime}"
-    local gateway_endpoint="http://openshell:${OPENSHELL_GATEWAY_PORT:-58080}"
-    local attempt=1
-    local max_attempts=60
-    local readiness_announced="N"
-
-    while [ "$attempt" -le "$max_attempts" ]; do
-      if docker run --rm \
-        --network "$network_name" \
-        --entrypoint openshell \
-        mirror-neuron-core:latest \
-        --gateway-endpoint "$gateway_endpoint" \
-        sandbox list >/dev/null 2>&1; then
-        if [ "$readiness_announced" = "Y" ]; then
-          print_step "OpenShell gateway is ready."
-        fi
-        return 0
-      fi
-      if [ "$readiness_announced" != "Y" ]; then
-        print_step "Waiting for OpenShell gateway to become ready"
-        readiness_announced="Y"
-      fi
-      sleep 1
-      attempt=$((attempt + 1))
-    done
-
-    print_error "OpenShell worker service did not become ready at ${gateway_endpoint} after ${max_attempts} seconds."
-    print_error "Next: docker logs openshell-cluster-openshell"
-    return 1
-  }
-
   function ensure_runtime_host_directory() {
     local path="$1"
     local description="$2"
@@ -7758,38 +3894,27 @@ EOF
   }
 
   function write_runtime_compose_files() {
-    local context_auth_token profiles network_name network_external network_token redis_password mn_cookie runtime_skills_root runtime_agents_root runtime_package_index context_memory_enabled otterdesk_context_memory_enabled membrane_engine_tag membrane_engine_image litellm_gateway_bind_host openshell_gateway_bind_host openshell_gateway_endpoint api_host
+    local context_auth_token profiles network_name network_external network_token redis_password mn_cookie runtime_skills_root runtime_motifs_root runtime_package_index context_memory_enabled otterdesk_context_memory_enabled membrane_engine_tag membrane_engine_image litellm_gateway_bind_host api_host
     local grpc_auth_token grpc_admin_token runtime_port_settings
     grpc_auth_token="$(resolve_secret_file "${MN_GRPC_AUTH_TOKEN:-}" "${INSTALL_DIR}/grpc_auth.token" "MN_GRPC_AUTH_TOKEN")"
     grpc_admin_token="$(resolve_secret_file "${MN_GRPC_ADMIN_TOKEN:-}" "${INSTALL_DIR}/grpc_admin.token" "MN_GRPC_ADMIN_TOKEN")"
     context_auth_token="$(resolve_secret_file "${MN_CONTEXT_AUTH_TOKEN:-}" "${INSTALL_DIR}/context_auth.token" "MN_CONTEXT_AUTH_TOKEN")"
     profiles="$(compose_profiles)"
-    api_host="${MN_API_HOST:-}"
-    if [ -z "$api_host" ]; then
-      if [ "$INSTALL_WEB_UI" = "Y" ]; then
-        api_host="0.0.0.0"
-      else
-        api_host="localhost"
-      fi
-    fi
+    api_host="${MN_API_HOST:-localhost}"
     litellm_gateway_bind_host="${MN_LITELLM_GATEWAY_BIND_HOST:-0.0.0.0}"
     network_name="${MN_DOCKER_NETWORK_NAME:-mirror-neuron-runtime}"
-    openshell_gateway_bind_host="$(resolve_openshell_gateway_bind_host "$network_name")"
-    openshell_gateway_endpoint="${OPENSHELL_GATEWAY_ENDPOINT:-http://${openshell_gateway_bind_host}:${OPENSHELL_GATEWAY_PORT:-58080}}"
-    network_external="$(resolve_docker_network_external "$network_name")"
+    network_external="$(mn_runtime_network_external "$network_name")"
     network_token="$(resolve_network_token)"
     redis_password="$(resolve_redis_password "mirror_neuron_password_admin")"
     mn_cookie="$(resolve_mn_cookie)"
     runtime_skills_root="${MN_SKILLS_ROOT:-${MN_HOST_HOME_DIR}/skills}"
-    runtime_agents_root="${MN_AGENTS_ROOT:-}"
+    runtime_motifs_root="${MN_MOTIFS_ROOT:-}"
     runtime_package_index="${MN_PACKAGE_INDEX_FILE:-}"
     membrane_engine_tag="${MN_MEMBRANE_ENGINE_IMAGE_TAG:-$(mn_default_membrane_engine_tag)}"
     if [[ "$membrane_engine_tag" != v* ]]; then
       membrane_engine_tag="v${membrane_engine_tag}"
     fi
     membrane_engine_image="${MN_MEMBRANE_ENGINE_IMAGE:-${MN_CONTEXT_ENGINE_IMAGE:-${MN_DEFAULT_MEMBRANE_GAR_IMAGE}:${membrane_engine_tag}}}"
-    membrane_engine_image="$(mn_selected_membrane_image "$membrane_engine_image")"
-    if [ "$MN_BUILD_MEMBRANE" = "Y" ]; then membrane_engine_tag=""; fi
     context_memory_enabled="${MN_CONTEXT_MEMORY_ENABLED:-1}"
     otterdesk_context_memory_enabled="${OTTERDESK_CONTEXT_MEMORY_ENABLED:-$context_memory_enabled}"
     if [ -n "${PACKAGE_INDEX_FILE:-}" ] && [ -f "$PACKAGE_INDEX_FILE" ]; then
@@ -7804,13 +3929,9 @@ EOF
     ensure_runtime_host_directory "$MN_HOST_ARTIFACTS_DIR" "run artifacts host mount" "MN_HOST_ARTIFACTS_DIR"
     ensure_runtime_host_directory "$MN_HOST_BLOB_STORE_DIR" "blob store host mount" "MN_HOST_BLOB_STORE_DIR"
     ensure_runtime_host_directory "$MN_HOST_SHARED_STORAGE_ROOT" "shared storage host mount" "MN_HOST_SHARED_STORAGE_ROOT"
-    ensure_runtime_host_directory "$MN_HOST_OPENSHELL_CONFIG_DIR" "OpenShell config host mount" "MN_HOST_OPENSHELL_CONFIG_DIR"
-    ensure_runtime_host_directory "$MN_HOST_OPENSHELL_STATE_DIR" "OpenShell state host mount" "MN_HOST_OPENSHELL_STATE_DIR"
     prepare_litellm_gateway_config
     mn_write_runtime_compose_file "$RUNTIME_COMPOSE_TEMPLATE" "$RUNTIME_COMPOSE_FILE"
-    if [ "$INSTALL_OPENSHELL" = "Y" ]; then
-      write_openshell_compose_config
-    fi
+    mn_restore_federation_settings "$RUNTIME_COMPOSE_ENV"
     runtime_port_settings="$(mn_runtime_port_settings "$RUNTIME_COMPOSE_ENV")"
     cat >"$RUNTIME_COMPOSE_ENV" <<EOF
 COMPOSE_PROJECT_NAME=mirror-neuron
@@ -7822,13 +3943,10 @@ MN_HOST_BLOB_STORE_DIR=${MN_HOST_BLOB_STORE_DIR}
 MN_HOST_SHARED_STORAGE_ROOT=${MN_HOST_SHARED_STORAGE_ROOT}
 MN_SYNCTHING_ENABLED=${MN_SYNCTHING_ENABLED}
 MN_SYNCTHING_IMAGE=${MN_SYNCTHING_IMAGE}
-MN_SYNCTHING_GUI_PORT=${MN_SYNCTHING_GUI_PORT}
-MN_SYNCTHING_SYNC_PORT=${MN_SYNCTHING_SYNC_PORT}
 MN_SYNCTHING_RESCAN_INTERVAL_SECONDS=${MN_SYNCTHING_RESCAN_INTERVAL_SECONDS}
 MN_BLUEPRINT_PYTHON_ENVS_DIR=${MN_BLUEPRINT_PYTHON_ENVS_DIR}
-MN_HOST_OPENSHELL_CONFIG_DIR=${MN_HOST_OPENSHELL_CONFIG_DIR}
 MN_HOST_OPENSHELL_STATE_DIR=${MN_HOST_OPENSHELL_STATE_DIR}
-MN_MEMBRANE_SOURCE_MODE=$(mn_selected_membrane_source_mode)
+MN_MEMBRANE_SOURCE_MODE=image
 ENGINE_IMAGE=${membrane_engine_image}
 MN_MEMBRANE_ENGINE_IMAGE=${membrane_engine_image}
 MN_MEMBRANE_ENGINE_IMAGE_TAG=${membrane_engine_tag}
@@ -7839,6 +3957,12 @@ MN_CONTEXT_OBSERVABILITY=${MN_CONTEXT_OBSERVABILITY:-false}
 MN_CONTEXT_TOKEN_COUNTER_FACTORY=${MN_CONTEXT_TOKEN_COUNTER_FACTORY:-}
 MN_LLM_MODEL_RUNNER_MODEL=${MN_LLM_MODEL_RUNNER_MODEL:-$MN_DEFAULT_LLM_MODEL_RUNNER_MODEL}
 MN_GRPC_BIND_HOST=${MN_GRPC_BIND_HOST:-127.0.0.1}
+MN_GRPC_LAN_BIND_HOST=${MN_GRPC_LAN_BIND_HOST:-}
+MN_GRPC_LAN_DETECTED_HOST=${MN_GRPC_LAN_DETECTED_HOST:-}
+MN_NETWORK_ADVERTISE_HOST=${MN_NETWORK_ADVERTISE_HOST:-}
+MN_LITELLM_ADVERTISE_HOST=${MN_LITELLM_ADVERTISE_HOST:-}
+MN_SYNCTHING_ADVERTISE_HOST=${MN_SYNCTHING_ADVERTISE_HOST:-}
+MN_SYNCTHING_API_KEY=${MN_SYNCTHING_API_KEY:-}
 MN_GRPC_PORT=${MN_GRPC_PORT:-55051}
 MN_GRPC_TARGET=${MN_GRPC_TARGET:-localhost:${MN_GRPC_PORT:-55051}}
 MN_GRPC_ADVERTISE_PORT=${MN_GRPC_ADVERTISE_PORT:-${MN_GRPC_PORT:-55051}}
@@ -7854,7 +3978,7 @@ MN_RESOURCE_GC_BATCH_SIZE=${MN_RESOURCE_GC_BATCH_SIZE:-100}
 MN_DOCKER_WORKER_IMAGE_CACHE_TTL_SECONDS=${MN_DOCKER_WORKER_IMAGE_CACHE_TTL_SECONDS:-604800}
 MN_DOCKER_WORKER_IMAGE_CACHE_MAX_BYTES=${MN_DOCKER_WORKER_IMAGE_CACHE_MAX_BYTES:-21474836480}
 MN_NATIVE_SDK_GRPC_PROXY_PORT=${MN_NATIVE_SDK_GRPC_PROXY_PORT:-${MN_NATIVE_SDK_GRPC_PORT:-55052}}
-MN_NATIVE_SDK_GRPC_PROXY_TARGET_HOST=${MN_NATIVE_SDK_GRPC_PROXY_TARGET_HOST:-host.docker.internal}
+MN_NATIVE_SDK_GRPC_PROXY_TARGET_HOST=${MN_NATIVE_SDK_GRPC_PROXY_TARGET_HOST:-host.containers.internal}
 MN_NATIVE_SDK_GRPC_PROXY_TARGET_PORT=${MN_NATIVE_SDK_GRPC_PROXY_TARGET_PORT:-${MN_NATIVE_SDK_GRPC_PORT:-55052}}
 MN_LITELLM_GATEWAY_BIND_HOST=${litellm_gateway_bind_host}
 MN_LITELLM_GATEWAY_PORT=${MN_LITELLM_GATEWAY_PORT:-4000}
@@ -7865,12 +3989,10 @@ MN_DIST_PORT=${MN_DIST_PORT:-54370}
 MN_WEB_UI_HOST=${MN_WEB_UI_HOST:-localhost}
 MN_WEB_UI_PORT=${MN_WEB_UI_PORT:-55173}
 MN_WEB_UI_BIND_HOST=${MN_WEB_UI_BIND_HOST:-127.0.0.1}
-MN_WEB_UI_IMAGE=${MN_WEB_UI_IMAGE:-$MN_DEFAULT_WEB_UI_IMAGE}
 MN_WEB_UI_NPM_REGISTRY=${MN_WEB_UI_NPM_REGISTRY:-https://${MN_GAR_LOCATION:-$MN_DEFAULT_PYTHON_GAR_LOCATION}-npm.pkg.dev/${MN_GAR_PROJECT:-$MN_DEFAULT_CORE_GAR_PROJECT}/${MN_GAR_NPM_REPOSITORY:-$MN_DEFAULT_WEB_UI_GAR_NPM_REPOSITORY}/}
 MN_WEB_UI_SOURCE_MODE=${MN_WEB_UI_SOURCE_MODE}
 MN_WEB_UI_SOURCE_MOUNT=${MN_WEB_UI_SOURCE_MOUNT}
 MN_WEB_UI_PACKAGE_VERSION=${MN_WEB_UI_PACKAGE_VERSION}
-MN_WEB_UI_API_HOST=${MN_WEB_UI_API_HOST:-host.docker.internal}
 MN_BLUEPRINT_WEB_UI_BIND_HOST=${MN_BLUEPRINT_WEB_UI_BIND_HOST:-0.0.0.0}
 MN_BLUEPRINT_WEB_UI_PUBLIC_HOST=${MN_BLUEPRINT_WEB_UI_PUBLIC_HOST:-localhost}
 ${runtime_port_settings}
@@ -7882,11 +4004,13 @@ MN_BLUEPRINT_REPO=${MN_BLUEPRINT_REPO:-https://github.com/MirrorNeuronLab/mn-blu
 MN_BLUEPRINT_LOCAL=${MN_BLUEPRINT_LOCAL:-}
 MN_WORKSPACE_ROOT=${MN_WORKSPACE_ROOT:-}
 MN_CONNECT_URL=${MN_CONNECT_URL:-}
-MN_AGENTS_ROOT=${runtime_agents_root}
+MN_MOTIFS_ROOT=${runtime_motifs_root}
 MN_SKILLS_ROOT=${runtime_skills_root}
 MN_PACKAGE_INDEX_FILE=${runtime_package_index}
-MN_PIP_INDEX_URL=${MN_PIP_INDEX_URL:-${MN_PYTHON_INDEX_URL:-${MN_DEFAULT_PIP_INDEX_URL}}}
+MN_PIP_INDEX_URL=$(mn_python_index_url)
 MN_PIP_EXTRA_INDEX_URL=${MN_PIP_EXTRA_INDEX_URL:-${MN_PYTHON_EXTRA_INDEX_URL:-https://pypi.org/simple}}
+MN_SKILLS_WASM_VERSION=${SKILLS_WASM_INSTALL_VERSION:-${MN_DEFAULT_SKILLS_WASM_VERSION}}
+MN_SKILLS_WASM_BASE_URL=${MN_SKILLS_WASM_BASE_URL:-https://artifactregistry.googleapis.com/download/v1/projects/${MN_GAR_PROJECT:-${MN_DEFAULT_CORE_GAR_PROJECT}}/locations/${MN_GAR_LOCATION:-${MN_DEFAULT_CORE_GAR_LOCATION}}/repositories/mirrorneuron-binaries/files/mn-skills-wasm%3A${SKILLS_WASM_INSTALL_VERSION:-${MN_DEFAULT_SKILLS_WASM_VERSION}}%3A}
 MN_RUNTIME_MODULE_VERSION=${MN_RUNTIME_MODULE_VERSION:-${MN_PACKAGE_VERSION:-}}
 MN_CONTEXT_MEMORY_ENABLED=${context_memory_enabled}
 OTTERDESK_CONTEXT_MEMORY_ENABLED=${otterdesk_context_memory_enabled}
@@ -7919,13 +4043,10 @@ MN_REDIS_RECONNECT_BACKOFF_MS=${MN_REDIS_RECONNECT_BACKOFF_MS:-250}
 MN_REDIS_RECONNECT_MAX_BACKOFF_MS=${MN_REDIS_RECONNECT_MAX_BACKOFF_MS:-2000}
 ERL_EPMD_ADDRESS=${ERL_EPMD_ADDRESS:-0.0.0.0}
 ERL_AFLAGS=${ERL_AFLAGS:--kernel inet_dist_listen_min ${MN_DIST_PORT:-54370} inet_dist_listen_max ${MN_DIST_PORT:-54370}}
-OPENSHELL_GATEWAY_PORT=${OPENSHELL_GATEWAY_PORT:-58080}
-OPENSHELL_GATEWAY_ENDPOINT=${openshell_gateway_endpoint}
-OPENSHELL_GATEWAY_BIND_HOST=${openshell_gateway_bind_host}
-OPENSHELL_GATEWAY_USER=${OPENSHELL_GATEWAY_USER}
-OPENSHELL_GATEWAY_DOCKER_GROUP=${OPENSHELL_GATEWAY_DOCKER_GROUP}
-OPENSHELL_GATEWAY_IMAGE=${OPENSHELL_GATEWAY_IMAGE:-$MN_DEFAULT_OPENSHELL_GATEWAY_IMAGE}
-DOCKER_HOST_SOCKET=${DOCKER_HOST_SOCKET}
+$(mn_openshell_plugin_env)
+MN_SYNCTHING_UID=${MN_SYNCTHING_UID}
+MN_SYNCTHING_GID=${MN_SYNCTHING_GID}
+PODMAN_HOST_SOCKET=${PODMAN_HOST_SOCKET}
 COMPOSE_PARALLEL_LIMIT=${COMPOSE_PARALLEL_LIMIT:-1}
 MN_COOKIE=${mn_cookie}
 MN_GRPC_AUTH_TOKEN=${grpc_auth_token}
@@ -7933,153 +4054,6 @@ MN_GRPC_ADMIN_TOKEN=${grpc_admin_token}
 EOF
     chmod 600 "$RUNTIME_COMPOSE_ENV" 2>/dev/null || true
   }
-
-  function runtime_compose() {
-    local status
-    if command -v docker-compose >/dev/null 2>&1; then
-      if COMPOSE_PARALLEL_LIMIT="${COMPOSE_PARALLEL_LIMIT:-1}" docker-compose --env-file "$RUNTIME_COMPOSE_ENV" -f "$RUNTIME_COMPOSE_FILE" "$@"; then
-        return 0
-      else
-        status=$?
-      fi
-    else
-      if COMPOSE_PARALLEL_LIMIT="${COMPOSE_PARALLEL_LIMIT:-1}" docker compose --env-file "$RUNTIME_COMPOSE_ENV" -f "$RUNTIME_COMPOSE_FILE" "$@"; then
-        return 0
-      else
-        status=$?
-      fi
-    fi
-    mn_report_docker_daemon_failure
-    return "$status"
-  }
-
-  function runtime_container_name_for_service() {
-    case "$1" in
-    redis) echo "mirror-neuron-redis" ;;
-    web-ui) echo "mirror-neuron-web-ui" ;;
-    openshell) echo "openshell-cluster-openshell" ;;
-    context-engine-model) echo "mirror-neuron-context-engine-model" ;;
-    membrane-context-engine) echo "mirror-neuron-context-engine" ;;
-    mirror-neuron-core) echo "mirror-neuron-core" ;;
-    *) return 1 ;;
-    esac
-  }
-
-  function remove_stale_runtime_container() {
-    local name="$1"
-    local project
-
-    if ! docker container inspect "$name" >/dev/null 2>&1; then
-      return 0
-    fi
-
-    project="$(docker container inspect -f '{{ index .Config.Labels "com.docker.compose.project" }}' "$name" 2>/dev/null || true)"
-    if [ "$project" = "mirror-neuron" ]; then
-      return 0
-    fi
-
-    docker rm -f "$name" >/dev/null 2>&1 || true
-  }
-
-  function remove_stale_runtime_containers_for_services() {
-    local service name
-    for service in "$@"; do
-      name="$(runtime_container_name_for_service "$service" || true)"
-      [ -n "$name" ] && remove_stale_runtime_container "$name"
-    done
-    return 0
-  }
-
-  function ensure_docker_model_runner() {
-    local linux_nvidia="N"
-    if mn_is_linux_nvidia_host; then
-      linux_nvidia="Y"
-    fi
-
-    if [ "$linux_nvidia" != "Y" ] && [ "${INSTALL_DOCKER_MODEL_RUNNER:-N}" != "Y" ] && [ "${MN_ENABLE_DOCKER_MODEL_RUNNER:-N}" != "Y" ]; then
-      return 0
-    fi
-
-    mn_prepare_docker_model_runner_cli
-    if ! docker model --help >/dev/null 2>&1; then
-      print_error "Docker Model Runner CLI is not available."
-      mn_print_docker_model_runner_install_hint
-      exit 1
-    fi
-
-    if [ "$linux_nvidia" = "Y" ]; then
-      mn_ensure_nvidia_llamacpp_runner
-      return 0
-    else
-      if docker model status >/dev/null 2>&1; then
-        return 0
-      fi
-
-      if mn_is_docker_desktop_host; then
-        print_warning "Docker Model Runner is not running after the Docker Desktop enable command."
-      else
-        print_warning "Docker Model Runner is not running; attempting to install and start it."
-      fi
-
-      if docker model install-runner --help >/dev/null 2>&1; then
-        docker model install-runner >/dev/null 2>&1 || true
-        docker model start-runner >/dev/null 2>&1 || true
-        if docker model status >/dev/null 2>&1; then
-          return 0
-        fi
-      fi
-    fi
-
-    print_error "Docker Model Runner is not ready."
-    mn_print_docker_model_runner_install_hint
-    exit 1
-  }
-
-  function prepare_runtime_compose_sidecars() {
-    RUNTIME_COMPOSE_SIDECARS=()
-    [ "$INSTALL_REDIS" = "Y" ] && RUNTIME_COMPOSE_SIDECARS+=("redis")
-    [ "$INSTALL_WEB_UI" = "Y" ] && RUNTIME_COMPOSE_SIDECARS+=("web-ui")
-    grep -q '^  mn-native-sdk-grpc:' "$RUNTIME_COMPOSE_FILE" 2>/dev/null && RUNTIME_COMPOSE_SIDECARS+=("mn-native-sdk-grpc")
-    grep -q '^  mn-litellm-proxy:' "$RUNTIME_COMPOSE_FILE" 2>/dev/null && RUNTIME_COMPOSE_SIDECARS+=("mn-litellm-proxy")
-    [ "$INSTALL_OPENSHELL" = "Y" ] && RUNTIME_COMPOSE_SIDECARS+=("openshell")
-    if [ "$INSTALL_CONTEXT_ENGINE" = "Y" ]; then
-      RUNTIME_COMPOSE_SIDECARS+=("membrane-context-engine")
-    fi
-    if mn_is_linux_nvidia_host; then
-      ensure_docker_model_runner
-    fi
-    if [ "${#RUNTIME_COMPOSE_SIDECARS[@]}" -gt 0 ]; then
-      remove_stale_runtime_containers_for_services context-engine-model "${RUNTIME_COMPOSE_SIDECARS[@]}"
-      ensure_docker_model_runner
-      if [ "$INSTALL_CONTEXT_ENGINE" = "Y" ]; then
-        mn_prepare_membrane_image
-      fi
-    fi
-  }
-
-  function start_runtime_compose_sidecars() {
-    prepare_runtime_compose_sidecars
-    if [ "${#RUNTIME_COMPOSE_SIDECARS[@]}" -gt 0 ]; then
-      mn_run_runtime_compose up -d --no-build "${RUNTIME_COMPOSE_SIDECARS[@]}"
-    fi
-    if [ "$INSTALL_OPENSHELL" = "Y" ]; then
-      reconcile_openshell_gateway_bind_host "${MN_DOCKER_NETWORK_NAME:-mirror-neuron-runtime}"
-      wait_for_openshell_worker_service
-    fi
-  }
-
-  function shell_escape_value() {
-    printf '%q' "$1"
-  }
-
-  function add_shell_profile_exports() {
-    mn_write_shell_environment
-  }
-
-  if [ "$MN_NO_RUNTIME" = "Y" ]; then
-    mn_install_client
-    return
-  fi
 
   if [ "$MN_RUNTIME_ONLY" = "Y" ]; then
     for arg in "${MN_INSTALL_ARGS[@]:-}"; do
@@ -8095,9 +4069,6 @@ EOF
     INSTALL_WEB_UI="N"
     NON_INTERACTIVE="Y"
   fi
-  INSTALL_PYTHON_SDK="Y"
-
-  mn_prepare_runtime_docker || exit 1
   mn_prepare_installer_paths
   print_header
 
@@ -8105,12 +4076,7 @@ EOF
     printf '\nChoose components. Press Enter to accept each default.\n' >&3
     INSTALL_WEB_UI=$(ask "Install the Web UI?" "$INSTALL_WEB_UI")
     INSTALL_REDIS=$(ask "Enable Redis?" "$INSTALL_REDIS")
-    if [ "$MN_BUILD_MEMBRANE" != "Y" ]; then
-      INSTALL_CONTEXT_ENGINE=$(ask "Enable the Membrane context engine?" "$INSTALL_CONTEXT_ENGINE")
-    fi
-    INSTALL_OPENSHELL=$(ask "Enable OpenShell sandbox workers?" "$INSTALL_OPENSHELL")
-    INSTALL_PYTHON_SDK=$(ask "Install the Python SDK?" "$INSTALL_PYTHON_SDK")
-    INSTALL_AGENTS=$(ask "Install agent packages?" "$INSTALL_AGENTS")
+    INSTALL_CONTEXT_ENGINE=$(ask "Enable the Membrane context engine?" "$INSTALL_CONTEXT_ENGINE")
     INSTALL_CLI=$(ask "Install the CLI?" "$INSTALL_CLI")
     INSTALL_API=$(ask "Install the API?" "$INSTALL_API")
     START_NOW=$(ask "Start the runtime after installation?" "$START_NOW")
@@ -8118,16 +4084,6 @@ EOF
   fi
 
   validate_selections
-
-  mn_print_install_summary
-  mn_print_stage "Checking requirements"
-  require_cmd curl
-  if should_install_python_packages; then
-    mn_ensure_python_package_index_file
-    resolve_python_runtime
-    ensure_pip
-  fi
-  print_step "System ready."
 
   if [ "$MN_EXISTING_INSTALL" = "Y" ]; then
     if [ "$MN_INSTALL_RESET" = "Y" ]; then
@@ -8140,111 +4096,263 @@ EOF
       print_warning "Installation cancelled."
       exit 0
     fi
-    echo "" >&3
-    mn_remove_existing_install_paths
   fi
 
-  mn_print_stage "Installing components"
+  mn_print_install_summary
+  mn_report_system
+  require_cmd curl
+  mn_binary_begin_install || return 1
+  mn_install_client_stage
+  mn_begin_runtime_install || return 1
+  # Blueprint skill dependencies resolve from this index at runtime.
+  mn_ensure_python_package_index_file
+  resolve_python_runtime
+  ensure_pip
+  MN_BINARY_OLD_IMAGE="$(podman image inspect --format '{{.Id}}' mirror-neuron-core:latest 2>/dev/null || true)"
+
   print_step "Installing MirrorNeuron Core ${CORE_INSTALL_VERSION}"
-  (install_core_from_release) &
+  (MN_CORE_STAGE_ONLY=Y INSTALL_METADATA_FILE="$MN_BINARY_BACKUP/install_metadata.json" install_core_from_release) &
   spinner $! "Installing Core runtime"
-  print_step "Writing Docker Compose runtime configuration"
+  mn_run_logged "Preparing SDK release" mn_prepare_released_sdk "$SDK_INSTALL_VERSION" "$INSTALL_CONTEXT_ENGINE" "$MOTIFS_INSTALL_VERSION" "$MN_BINARY_BACKUP/sdk" || return 1
+  # Cache npm assets without switching the active site during preflight.
+  (MN_WEB_UI_PYTHON="$MN_PYTHON_BIN" MN_WEB_UI_STAGE_ONLY=Y mn_install_web_package "${MN_WEB_UI_DIST_DIR:-}") || return 1
+  mn_binary_activate_install || return 1
+  podman image tag "$(core_gar_image_for_tag "$CORE_RELEASE_TAG")" mirror-neuron-core:latest
+  cp "$MN_BINARY_BACKUP/install_metadata.json" "$INSTALL_METADATA_FILE"
+  print_step "Writing Compose runtime configuration"
   write_runtime_compose_files
 
-  if should_install_python_packages; then
-    print_step "Installing selected Python packages and dependencies"
-    (install_python_packages) &
-    spinner $! "Installing Python packages"
-  else
-    print_step "Python component installation disabled by selection."
-  fi
+  print_step "Installing mn-sdk ${SDK_INSTALL_VERSION}"
+  (
+    "$MN_PYTHON_BIN" -m venv "$VENV_DIR" >/dev/null 2>&1
+    MN_SDK_RELEASE_STAGE="$MN_BINARY_BACKUP/sdk"
+    run_quiet "install-mn-sdk" mn_install_released_sdk "$SDK_INSTALL_VERSION" "$INSTALL_CONTEXT_ENGINE" "$MOTIFS_INSTALL_VERSION"
+  ) &
+  spinner $! "Installing mn-sdk and its host services"
 
-  if [ "$INSTALL_WEB_UI" = "Y" ]; then
-    print_step "Preparing Web UI package for Docker Compose"
-    mkdir -p "$MN_WEB_UI_SOURCE_MOUNT"
-  fi
-
+  mn_install_web_package "${MN_WEB_UI_DIST_DIR:-}"
   mn_configure_installed_runtime
-  mn_print_stage "Configuring commands and services"
-  if [ "$INSTALL_REDIS" = "Y" ] || [ "$INSTALL_CONTEXT_ENGINE" = "Y" ] || [ "$INSTALL_OPENSHELL" = "Y" ] || [ "$INSTALL_WEB_UI" = "Y" ]; then
-    if [ "$START_NOW" = "Y" ]; then
-      prepare_runtime_compose_sidecars
-      print_detail "Docker services are prepared; automatic startup uses the installed runtime lifecycle entry point."
-    else
-      if [ "$INSTALL_CONTEXT_ENGINE" = "Y" ]; then
-        mn_prepare_membrane_image
-      fi
-      print_detail "Services are configured and remain stopped (--no-start)."
-    fi
-  fi
 
-  print_step "Creating command links and shell environment"
-  mkdir -p "$BIN_DIR" "$INSTALL_DIR"
-  rm -f "$BIN_DIR/mn" "$BIN_DIR/mn-api" "$INSTALL_DIR/mn"
-  if [ "$INSTALL_CLI" = "Y" ]; then
-    ln -s "$VENV_DIR/bin/mn" "$BIN_DIR/mn"
-  fi
-  if [ "$INSTALL_API" = "Y" ]; then
-    ln -s "$VENV_DIR/bin/mn-api" "$BIN_DIR/mn-api"
-  fi
-  print_detail "Command links: ${BIN_DIR}"
-  if [ "$INSTALL_CLI" = "Y" ] || [ "$INSTALL_API" = "Y" ]; then
-    add_shell_profile_exports "Y"
-  else
-    add_shell_profile_exports "N"
-  fi
-
-  if [ "$START_NOW" = "Y" ]; then
-    mn_print_stage "Starting MirrorNeuron services"
-    mn_prepare_openshell_gateway_for_start
-    mn_run_runtime_start_command "$BIN_DIR/mn-runtime" start || return 1
-    if [ "$INSTALL_OPENSHELL" = "Y" ]; then
-      wait_for_openshell_worker_service
-    fi
-    print_step "MirrorNeuron services are running."
-  fi
-
-  print_detail "SDK ${PYTHON_SDK_INSTALL_VERSION}; CLI ${CLI_INSTALL_VERSION}; API ${API_INSTALL_VERSION}; Web UI ${WEB_UI_INSTALL_VERSION}"
+  print_detail "SDK ${SDK_INSTALL_VERSION}; CLI ${CLI_INSTALL_VERSION}; API ${API_INSTALL_VERSION}; Web UI ${WEB_UI_INSTALL_VERSION}"
   if [ "$INSTALL_CLI" = "Y" ]; then
     print_detail "CLI: mn"
   fi
   if [ "$INSTALL_API" = "Y" ]; then
     print_detail "API: mn-api"
   fi
+  mn_finish_runtime_install
+  mn_binary_install_exit
   mn_print_install_complete
 }
 
-# Ordinary installers and CLI starts share the same lock as reset. The owner
-# stamp remains outside MN_HOME so deleting that tree cannot release the fence.
-if [ "$MN_INSTALL_HELP_REQUESTED" != "Y" ] && { [ "$MN_INSTALL_RESET" != "Y" ] || [ "$MN_NO_RUNTIME" = "Y" ]; }; then
-  mkdir -p "$(dirname "$MN_HOME")"
-  MN_RUNTIME_LIFECYCLE_LOCK="$(cd "$(dirname "$MN_HOME")" && pwd -P)/.$(basename "$MN_HOME").lifecycle.lock"
-  mn_reset_acquire_lock_directory "$MN_RUNTIME_LIFECYCLE_LOCK"
-  MN_RESET_OWNER_PID="$$"
-  MN_INSTALL_OWNER_PID="$$"
-  export MN_INSTALL_OWNER_PID
-  trap mn_reset_release_lock EXIT
-fi
+function mn_configure_install_mode() {
+  if [ "$MN_INSTALL_MODE" != binary ]; then
+    print_error "Unknown release mode '$MN_INSTALL_MODE'. Use install_dev.sh for source installations."
+    return 1
+  fi
+  MN_INSTALL_SOURCE_LABEL="released packages"
+  export MN_ENV=prod MN_USE_LOCAL_SKILLS=0
+  local arg
+  for arg in ${MN_INSTALL_ARGS[@]+"${MN_INSTALL_ARGS[@]}"}; do
+    case "$arg" in
+    --build-*)
+      print_error "$arg is a source-build option. Use install_dev.sh."
+      return 1
+      ;;
+    esac
+  done
+}
 
-if [ "$MN_INSTALL_HELP_REQUESTED" != "Y" ]; then
-  mn_validate_membrane_build
-fi
+# Source installations supply their own preflight before destructive reset work.
+function mn_preflight_reset() { :; }
 
-if [ "$MN_INSTALL_RESET" = "Y" ] && [ "$MN_INSTALL_HELP_REQUESTED" != "Y" ] && [ "$MN_NO_RUNTIME" != "Y" ]; then
-  mn_reset_install_state
-  mn_reset_drop_conflicting_install_args
-fi
+function mn_install_runtime() {
+  run_install_binary "$@"
+}
 
-if [ "${#MN_INSTALL_ARGS[@]}" -eq 0 ]; then
-  case "$MN_INSTALL_MODE" in
-  github) run_install_github ;;
-  local) run_install_local ;;
-  binary) run_install_binary ;;
-  esac
-else
-  case "$MN_INSTALL_MODE" in
-  github) run_install_github "${MN_INSTALL_ARGS[@]}" ;;
-  local) run_install_local "${MN_INSTALL_ARGS[@]}" ;;
-  binary) run_install_binary "${MN_INSTALL_ARGS[@]}" ;;
-  esac
+function mn_install_main() {
+  # Reset may need sudo before dispatching to an install mode.
+  NON_INTERACTIVE=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+    --yes | -y) NON_INTERACTIVE="Y" ;;
+    --interactive) NON_INTERACTIVE="N" ;;
+    --mode)
+      shift
+      if [ "$#" -eq 0 ]; then
+        echo "$MN_INSTALL_SCRIPT_NAME: --mode requires a value." >&3
+        print_unified_usage
+        exit 1
+      fi
+      MN_INSTALL_MODE="$1"
+      MN_INSTALL_MODE_EXPLICIT="Y"
+      ;;
+    --mode=*)
+      MN_INSTALL_MODE="${1#*=}"
+      MN_INSTALL_MODE_EXPLICIT="Y"
+      ;;
+    --version)
+      shift
+      if [ "$#" -eq 0 ]; then
+        echo "$MN_INSTALL_SCRIPT_NAME: --version requires a release tag such as ${MN_DEFAULT_INSTALL_VERSION}." >&3
+        print_unified_usage
+        exit 1
+      fi
+      MN_INSTALL_VERSION="$1"
+      ;;
+    --version=*)
+      MN_INSTALL_VERSION="${1#*=}"
+      ;;
+    -h | --help)
+      MN_INSTALL_HELP_REQUESTED="Y"
+      ;;
+    --help-all)
+      MN_INSTALL_HELP_REQUESTED="Y"
+      MN_INSTALL_HELP_ALL="Y"
+      ;;
+    -v | --verbose)
+      MN_INSTALL_VERBOSE="Y"
+      ;;
+    --reset)
+      MN_INSTALL_RESET="Y"
+      ;;
+    --detect-only)
+      MN_INSTALL_DETECT_ONLY="Y"
+      ;;
+    --start-podman | --start-docker)
+      # Accept the legacy spelling for scripts that start the selected engine.
+      MN_INSTALL_START_PODMAN="Y"
+      ;;
+    --no-runtime)
+      MN_NO_RUNTIME="Y"
+      ;;
+    --runtime-only)
+      MN_RUNTIME_ONLY="Y"
+      ;;
+    *)
+      MN_INSTALL_ARGS+=("$1")
+      ;;
+    esac
+    shift
+  done
+
+  if [ "$MN_NO_RUNTIME" = "Y" ] && [ "$MN_RUNTIME_ONLY" = "Y" ]; then
+    printf 'error: --no-runtime and --runtime-only cannot be combined.\n' >&3
+    exit 1
+  fi
+  mn_configure_install_mode
+  if [ "$MN_NO_RUNTIME" = Y ]; then
+    MN_INSTALL_ROLE=client
+    export MN_HOME="${MN_HOME:-${HOME}/.mn}"
+  elif [ "$MN_RUNTIME_ONLY" = Y ]; then
+    MN_INSTALL_ROLE=runtime
+    export MN_HOME="${MN_HOME:-${HOME}/.mn-runtime}"
+  fi
+  export MN_INSTALL_ROLE
+
+  if [ "$MN_INSTALL_START_PODMAN" = "Y" ]; then
+    if [ "$MN_INSTALL_MODE_EXPLICIT" = "Y" ] || [ -n "$MN_INSTALL_VERSION" ] || [ -n "$NON_INTERACTIVE" ] ||
+      [ "$MN_INSTALL_DETECT_ONLY" = "Y" ] || [ "$MN_INSTALL_RESET" = "Y" ] ||
+      [ "$MN_NO_RUNTIME" = "Y" ] || [ "$MN_RUNTIME_ONLY" = "Y" ] || [ "${#MN_INSTALL_ARGS[@]}" -ne 0 ]; then
+      printf 'error: --start-podman cannot be combined with detection or installation options.\n' >&3
+      exit 1
+    fi
+    if [ "$MN_INSTALL_HELP_REQUESTED" = "Y" ]; then
+      print_unified_usage
+      exit 0
+    fi
+    mn_start_podman
+    exit 0
+  fi
+
+  if [ "$MN_INSTALL_DETECT_ONLY" = "Y" ]; then
+    if [ "$MN_INSTALL_MODE_EXPLICIT" = "Y" ] || [ -n "$MN_INSTALL_VERSION" ] || [ -n "$NON_INTERACTIVE" ] ||
+      [ "$MN_INSTALL_HELP_REQUESTED" = "Y" ] || [ "$MN_INSTALL_VERBOSE" = "Y" ] ||
+      [ "$MN_INSTALL_RESET" = "Y" ] ||
+      [ "${#MN_INSTALL_ARGS[@]}" -ne 0 ]; then
+      echo "$MN_INSTALL_SCRIPT_NAME: --detect-only cannot be combined with installation options." >&3
+      exit 1
+    fi
+    mn_detect_runtime
+    exit 0
+  fi
+
+  # With no explicit prompt flag, keep component defaults but allow terminal sudo.
+  # A streamed installer can have redirected stdin and a terminal on stderr.
+  MN_PODMAN_SUDO_NON_INTERACTIVE="${NON_INTERACTIVE:-Y}"
+  if [ -z "$NON_INTERACTIVE" ] && { [ -t 0 ] || [ -t 2 ]; }; then
+    MN_PODMAN_SUDO_NON_INTERACTIVE=N
+  fi
+  NON_INTERACTIVE="${NON_INTERACTIVE:-Y}"
+
+  if [ -n "$MN_INSTALL_VERSION" ]; then
+    mn_validate_version_tag_or_exit "$MN_INSTALL_VERSION"
+  fi
+
+  if [ "$MN_INSTALL_HELP_REQUESTED" = "Y" ]; then
+    if [ "$MN_INSTALL_HELP_ALL" = "Y" ]; then
+      print_extended_usage
+      MN_INSTALL_ARGS+=("--help")
+    elif [ "$MN_NO_RUNTIME" = "Y" ]; then
+      print_unified_usage
+      exit 0
+    elif [ "$MN_INSTALL_MODE_EXPLICIT" = "Y" ]; then
+      MN_INSTALL_ARGS+=("--help")
+    else
+      print_unified_usage
+      exit 0
+    fi
+  fi
+
+  export MN_INSTALL_VERSION
+  export MN_HOME="${MN_HOME:-${HOME}/.mn}"
+
+  if [ "$MN_INSTALL_HELP_REQUESTED" != "Y" ]; then
+    MN_EXISTING_ROLE=""
+    if [ -f "$MN_HOME/install_metadata.json" ]; then
+      MN_EXISTING_ROLE="$(sed -n 's/.*"install_role"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$MN_HOME/install_metadata.json" | head -n 1)"
+      MN_EXISTING_ROLE="${MN_EXISTING_ROLE:-full}"
+    elif [ -e "$MN_HOME/docker-compose.yml" ] || [ -e "$MN_HOME/docker-compose.env" ]; then
+      MN_EXISTING_ROLE="full"
+    fi
+    if [ -n "$MN_EXISTING_ROLE" ] && [ "$MN_EXISTING_ROLE" != "$MN_INSTALL_ROLE" ]; then
+      printf 'error: MN_HOME contains a %s installation. Use its existing role flag to reinstall. Choose an empty directory for MN_HOME to install %s mode.\n' "$MN_EXISTING_ROLE" "$MN_INSTALL_ROLE" >&3
+      exit 1
+    fi
+  fi
+
+  # Preserve the last configured identity before any mode rewrites Compose env.
+  # The CLI validates it against its persistent record and running Core before start.
+  if [ "$MN_INSTALL_RESET" != "Y" ] && [ -z "${MN_NODE_NAME:-}" ] && [ -f "${MN_HOME}/docker-compose.env" ]; then
+    MN_NODE_NAME="$(sed -n 's/^MN_NODE_NAME=//p' "${MN_HOME}/docker-compose.env" | head -n 1)"
+    if [ "$MN_NODE_NAME" = "nonode@nohost" ]; then MN_NODE_NAME=""; fi
+    export MN_NODE_NAME
+  fi
+
+  # Ordinary installers and CLI starts share the same lock as reset. The owner
+  # stamp remains outside MN_HOME so deleting that tree cannot release the fence.
+  if [ "$MN_INSTALL_HELP_REQUESTED" != "Y" ] && { [ "$MN_INSTALL_RESET" != "Y" ] || [ "$MN_NO_RUNTIME" = "Y" ]; }; then
+    mkdir -p "$(dirname "$MN_HOME")"
+    MN_RUNTIME_LIFECYCLE_LOCK="$(cd "$(dirname "$MN_HOME")" && pwd -P)/.$(basename "$MN_HOME").lifecycle.lock"
+    mn_reset_acquire_lock_directory "$MN_RUNTIME_LIFECYCLE_LOCK"
+    MN_RESET_OWNER_PID="$$"
+    MN_INSTALL_OWNER_PID="$$"
+    export MN_INSTALL_OWNER_PID
+    trap mn_reset_release_lock EXIT
+  fi
+
+  if [ "$MN_NO_RUNTIME" = Y ] && [ "$MN_INSTALL_HELP_REQUESTED" != Y ]; then
+    mn_install_client ${MN_INSTALL_ARGS[@]+"${MN_INSTALL_ARGS[@]}"}
+    exit
+  fi
+
+  if [ "$MN_INSTALL_RESET" = "Y" ] && [ "$MN_INSTALL_HELP_REQUESTED" != "Y" ] && [ "$MN_NO_RUNTIME" != "Y" ]; then
+    mn_reset_install_state
+    mn_reset_drop_conflicting_install_args
+  fi
+  mn_install_runtime ${MN_INSTALL_ARGS[@]+"${MN_INSTALL_ARGS[@]}"}
+}
+
+if [[ "${BASH_SOURCE[0]:-$0}" = "$0" ]]; then
+  mn_install_main "$@"
 fi
