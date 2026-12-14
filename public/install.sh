@@ -16,7 +16,7 @@ fi
 exec 3>&1
 
 # =============================================================================
-# MirrorNeuron <2.0.2>
+# COMPONENT VERSION AND IMAGE DEFAULTS — EDIT HERE
 # =============================================================================
 # These are the installer defaults, grouped by installation source so a release
 # can advance one component without silently changing the others. A matching
@@ -34,22 +34,22 @@ exec 3>&1
 # Core is a GAR Podman image.
 MN_DEFAULT_CORE_VERSION="${MN_DEFAULT_CORE_VERSION:-v2.0.2}"
 # The native client has its own release line.
-MN_DEFAULT_CLIENT_VERSION="${MN_DEFAULT_CLIENT_VERSION:-v2.0.2}"
+MN_DEFAULT_CLIENT_VERSION="${MN_DEFAULT_CLIENT_VERSION:-v2.0.3}"
 # mn-sdk: native host binaries and the Linux worker CLI (GAR generic mn-sdk)
 # plus the authoring wheel (agent-skills pip index), always the same version.
-MN_DEFAULT_SDK_VERSION="${MN_DEFAULT_SDK_VERSION:-v0.1.2}"
+MN_DEFAULT_SDK_VERSION="${MN_DEFAULT_SDK_VERSION:-v0.1.3}"
 # The mn-motifs workflow catalog (GAR generic mn-motifs).
 MN_DEFAULT_MOTIFS_VERSION="${MN_DEFAULT_MOTIFS_VERSION:-v2.0.2}"
 # The mn-skills WIT components and components.json (GAR generic mn-skills-wasm).
 # The runtime fetches components on demand; install.sh only records the version.
-MN_DEFAULT_SKILLS_WASM_VERSION="${MN_DEFAULT_SKILLS_WASM_VERSION:-v2.0.2}"
-MN_DEFAULT_CLI_VERSION="${MN_DEFAULT_CLI_VERSION:-v2.0.2}"
-MN_DEFAULT_API_VERSION="${MN_DEFAULT_API_VERSION:-v2.0.2}"
+MN_DEFAULT_SKILLS_WASM_VERSION="${MN_DEFAULT_SKILLS_WASM_VERSION:-v2.0.3}"
+MN_DEFAULT_CLI_VERSION="${MN_DEFAULT_CLI_VERSION:-v2.0.3}"
+MN_DEFAULT_API_VERSION="${MN_DEFAULT_API_VERSION:-v2.0.3}"
 MN_DEFAULT_WEB_UI_SERVER_VERSION="${MN_DEFAULT_WEB_UI_SERVER_VERSION:-v2.0.2}"
 # Web UI is a GAR npm package (the installer strips the leading `v`).
 MN_DEFAULT_WEB_UI_VERSION="${MN_DEFAULT_WEB_UI_VERSION:-v2.0.2}"
 # Additional pip packages are selected from the versioned package index.
-MN_DEFAULT_AGENT_PACKAGE_INDEX_VERSION="${MN_DEFAULT_AGENT_PACKAGE_INDEX_VERSION:-v2.0.2}"
+MN_DEFAULT_AGENT_PACKAGE_INDEX_VERSION="${MN_DEFAULT_AGENT_PACKAGE_INDEX_VERSION:-v2.0.4}"
 # Membrane v2 context engine is a GAR Podman image.
 MN_DEFAULT_MEMBRANE_CONTEXT_ENGINE_VERSION="${MN_DEFAULT_MEMBRANE_CONTEXT_ENGINE_VERSION:-v2.0.2}"
 
@@ -101,8 +101,11 @@ MN_INSTALL_ROLE="full"
 # The installer release has its own tag. It selects the versioned support
 # snapshot while the component pins above select each published artifact.
 MN_DEFAULT_INSTALL_VERSION="${MN_DEFAULT_INSTALL_VERSION:-v2.0.2}"
+MN_DEFAULT_BLUEPRINT_HOST_URL="${MN_DEFAULT_BLUEPRINT_HOST_URL:-https://mn-blueprint-catalog-405629702817.us-central1.run.app}"
+# Temporary shared access for fresh production installs; not a per-user secret.
+MN_DEFAULT_BLUEPRINT_HOST_TOKEN="mn-blueprint-host-temporary-v1-20261214"
 # Support snapshots can advance independently when repairing component packages.
-MN_DEFAULT_INSTALL_SUPPORT_VERSION="${MN_DEFAULT_INSTALL_SUPPORT_VERSION:-v2.0.2}"
+MN_DEFAULT_INSTALL_SUPPORT_VERSION="${MN_DEFAULT_INSTALL_SUPPORT_VERSION:-v2.0.4}"
 MN_INSTALL_VERSION="${MN_INSTALL_VERSION:-}"
 MN_INSTALL_SCRIPT_NAME="$(basename "$0")"
 if [ -z "${BASH_SOURCE[0]:-}" ] || [ -n "${MN_INSTALL_STREAM_NAME:-}" ]; then MN_INSTALL_SCRIPT_NAME=install.sh; fi
@@ -318,6 +321,7 @@ Common options:
   --no-start         Prepare selected services without starting them.
   --no-web-ui        Skip the Web UI.
   --version TAG      Client mode: select artifacts. Full mode: installer label.
+  --catalog MODE     Blueprint catalog: github (default), local, or host.
   --reset            Permanently clear existing data; always requires typing YES.
   --start-podman     Start an existing Podman installation and exit.
   --detect-only      Print installation status as JSON without making changes.
@@ -345,6 +349,7 @@ Installation controls:
   --detect-only        Print installation status as JSON; make no changes.
   --reset              Permanently clear existing data; always requires typing YES.
   --help-all           Show the full release installer reference.
+  --catalog MODE       Blueprint catalog: github (default), local, or production host.
   MN_HOME=/path        Override the installation home (runtime default: ~/.mn).
 
 Component options follow. Use --interactive to choose components.
@@ -2997,6 +3002,7 @@ function mn_install_client() {
   if [ ! -f "$INSTALL_DIR/install_metadata.json" ]; then
     printf '{"install_role":"client","install_type":"%s"}\n' "$MN_INSTALL_MODE" >"$INSTALL_DIR/install_metadata.json"
   fi
+  mn_persist_blueprint_catalog "$INSTALL_DIR/blueprint-catalog.env"
   mn_install_client_stage
   mn_print_install_complete
 }
@@ -3924,6 +3930,7 @@ PY_METADATA
     fi
 
     mkdir -p "$INSTALL_DIR"
+    mn_prepare_blueprint_host_token "$INSTALL_DIR"
     ensure_runtime_host_directory "$MN_HOST_HOME_DIR" "MirrorNeuron home mount" "MN_HOST_HOME_DIR"
     ensure_runtime_host_directory "$runtime_skills_root" "MirrorNeuron runtime modules root" "MN_SKILLS_ROOT"
     ensure_runtime_host_directory "$MN_HOST_ARTIFACTS_DIR" "run artifacts host mount" "MN_HOST_ARTIFACTS_DIR"
@@ -4002,6 +4009,8 @@ MN_USE_LOCAL_SKILLS=${MN_USE_LOCAL_SKILLS}
 MN_BLUEPRINT_SOURCE=${MN_BLUEPRINT_SOURCE:-github}
 MN_BLUEPRINT_REPO=${MN_BLUEPRINT_REPO:-https://github.com/MirrorNeuronLab/mn-blueprints.git}
 MN_BLUEPRINT_LOCAL=${MN_BLUEPRINT_LOCAL:-}
+MN_BLUEPRINT_HOST_URL=${MN_BLUEPRINT_HOST_URL:-}
+MN_BLUEPRINT_HOST_TOKEN_FILE=${MN_BLUEPRINT_HOST_TOKEN_FILE:-}
 MN_WORKSPACE_ROOT=${MN_WORKSPACE_ROOT:-}
 MN_CONNECT_URL=${MN_CONNECT_URL:-}
 MN_MOTIFS_ROOT=${runtime_motifs_root}
@@ -4170,6 +4179,89 @@ function mn_install_runtime() {
   run_install_binary "$@"
 }
 
+# Catalog selection is independent of component installation/source modes.
+function mn_configure_blueprint_catalog() {
+  local default=local value
+  if [ "$MN_INSTALL_MODE" = binary ]; then default=github; fi
+  export MN_BLUEPRINT_SOURCE="${MN_BLUEPRINT_SOURCE:-$default}"
+  case "$MN_BLUEPRINT_SOURCE" in
+  github | local) ;;
+  host)
+    if [ "$MN_INSTALL_MODE" != binary ]; then
+      print_error "--catalog host is available only in the production release installer."
+      return 1
+    fi
+    export MN_BLUEPRINT_HOST_URL="${MN_BLUEPRINT_HOST_URL:-$MN_DEFAULT_BLUEPRINT_HOST_URL}"
+    if [ "$MN_INSTALL_HELP_REQUESTED" != Y ]; then
+      case "${MN_BLUEPRINT_HOST_URL:-}" in
+      https://*) ;;
+      *)
+        print_error "Set MN_BLUEPRINT_HOST_URL to the HTTPS hosted catalog service URL."
+        return 1
+        ;;
+      esac
+    fi
+    ;;
+  *)
+    print_error "--catalog must be github, local, or host."
+    return 1
+    ;;
+  esac
+  export MN_BLUEPRINT_REPO="${MN_BLUEPRINT_REPO:-https://github.com/MirrorNeuronLab/mn-blueprints.git}"
+  if [ "$MN_BLUEPRINT_SOURCE" = local ]; then
+    local catalog_home="${MN_HOME:-$HOME/.mn}"
+    if [ "$MN_INSTALL_MODE" = binary ] && [ "$MN_RUNTIME_ONLY" = Y ]; then catalog_home="${MN_HOME:-$HOME/.mn-runtime}"; fi
+    export MN_BLUEPRINT_LOCAL="${MN_BLUEPRINT_LOCAL:-$catalog_home/blueprints}"
+  fi
+  for value in "$MN_BLUEPRINT_SOURCE" "$MN_BLUEPRINT_REPO" "${MN_BLUEPRINT_LOCAL:-}" "${MN_BLUEPRINT_HOST_URL:-}" "${MN_BLUEPRINT_HOST_TOKEN_FILE:-}"; do
+    case "$value" in
+    *$'\n'* | *$'\r'*)
+      print_error "Blueprint catalog settings must fit on one line."
+      return 1
+      ;;
+    esac
+  done
+}
+
+function mn_prepare_blueprint_host_token() {
+  [ "${MN_BLUEPRINT_SOURCE:-}" = host ] || return 0
+  [ -z "${MN_BLUEPRINT_HOST_TOKEN_FILE:-}" ] || return 0
+  local directory=$1 file staged
+  file="$directory/blueprint-host.token"
+  mkdir -p "$directory"
+  if [ -L "$file" ] || { [ -e "$file" ] && [ ! -f "$file" ]; }; then
+    print_error "Expected the hosted catalog token path to be a regular file: $file"
+    return 1
+  fi
+  staged="$(
+    umask 077
+    mktemp "$file.XXXXXXXX"
+  )" || return 1
+  if ! printf '%s\n' "$MN_DEFAULT_BLUEPRINT_HOST_TOKEN" >"$staged" || ! chmod 600 "$staged" || ! mv "$staged" "$file"; then
+    rm -f "$staged"
+    print_error "Could not prepare the hosted catalog token file."
+    return 1
+  fi
+  export MN_BLUEPRINT_HOST_TOKEN_FILE="$file"
+}
+
+function mn_persist_blueprint_catalog() {
+  local file=$1
+  mn_prepare_blueprint_host_token "$(dirname "$file")"
+  (
+    umask 077
+    cat >"$file.tmp.$$" <<EOF
+MN_ENV=${MN_ENV:-dev}
+MN_BLUEPRINT_SOURCE=${MN_BLUEPRINT_SOURCE}
+MN_BLUEPRINT_REPO=${MN_BLUEPRINT_REPO}
+MN_BLUEPRINT_LOCAL=${MN_BLUEPRINT_LOCAL:-}
+MN_BLUEPRINT_HOST_URL=${MN_BLUEPRINT_HOST_URL:-}
+MN_BLUEPRINT_HOST_TOKEN_FILE=${MN_BLUEPRINT_HOST_TOKEN_FILE:-}
+EOF
+    mv "$file.tmp.$$" "$file"
+  )
+}
+
 function mn_install_main() {
   # Reset may need sudo before dispatching to an install mode.
   NON_INTERACTIVE=""
@@ -4229,6 +4321,17 @@ function mn_install_main() {
     --runtime-only)
       MN_RUNTIME_ONLY="Y"
       ;;
+    --catalog | --blueprint-source)
+      if [ "$#" -lt 2 ] || [ -z "$2" ]; then
+        print_error "$1 requires github, local, or host."
+        exit 1
+      fi
+      shift
+      export MN_BLUEPRINT_SOURCE="$1"
+      ;;
+    --catalog=* | --blueprint-source=*)
+      export MN_BLUEPRINT_SOURCE="${1#*=}"
+      ;;
     *)
       MN_INSTALL_ARGS+=("$1")
       ;;
@@ -4240,6 +4343,7 @@ function mn_install_main() {
     printf 'error: --no-runtime and --runtime-only cannot be combined.\n' >&3
     exit 1
   fi
+  mn_configure_blueprint_catalog
   mn_configure_install_mode
   if [ "$MN_NO_RUNTIME" = Y ]; then
     MN_INSTALL_ROLE=client
