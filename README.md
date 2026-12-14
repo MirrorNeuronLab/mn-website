@@ -1,36 +1,45 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# MirrorNeuron website
 
-## Getting Started
+Source for [mirrorneuron.io](https://www.mirrorneuron.io), built with Next.js.
 
-First, run the development server:
+## Develop
+
+Use Node.js 24 or newer.
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open <http://localhost:3000>. Read [AGENTS.md](AGENTS.md) for messaging, design and content rules before changing pages.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Content
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| What | Where |
+|---|---|
+| Site name, URLs, install and quickstart commands, navigation | `src/lib/site.ts` |
+| Blog posts | `src/content/blog/*.mdx`, with covers in `public/blog/` |
+| Blueprint catalog | Loaded hourly from [mn-blueprints](https://github.com/MirrorNeuronLab/mn-blueprints) by `src/lib/blueprints.ts` |
+| Saved catalog, used when GitHub is unreachable | `src/content/blueprints/blueprints.jsonl` |
+| Installer scripts | `public/install.sh`, `public/uninstall.sh` |
 
-## Learn More
+Post frontmatter needs `title`, `date`, `excerpt`, `author` and `tags`. Add `updated` when a published post changes in a way readers should know about. A tag becomes a filter on the blog page once two posts use it.
 
-To learn more about Next.js, take a look at the following resources:
+## Check
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+npm run lint
+npm run build
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+With the site running, check every page, redirect, and link to our docs and repositories:
 
-## Deploy on Vercel
+```bash
+npm run check:links
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Refresh the saved blueprint catalog after blueprints are added, removed or renamed:
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```bash
+npm run sync:blueprints
+```

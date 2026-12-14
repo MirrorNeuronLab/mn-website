@@ -1,7 +1,9 @@
 import TrackedLink from '@/components/TrackedLink';
-import { siteConfig } from '@/lib/site';
+import { siteConfig, useCaseLinks } from '@/lib/site';
 
-const footerGroups = [
+type FooterLink = { label: string; href: string; external?: boolean };
+
+const footerGroups: { title: string; links: FooterLink[] }[] = [
   {
     title: 'Explore',
     links: [
@@ -10,6 +12,10 @@ const footerGroups = [
       { label: 'Blog', href: '/blog' },
       { label: 'Docs', href: siteConfig.docsUrl, external: true },
     ],
+  },
+  {
+    title: 'Use cases',
+    links: useCaseLinks.map(({ title, href }) => ({ label: title, href })),
   },
   {
     title: 'Community',
@@ -35,18 +41,18 @@ export default function SiteFooter() {
       <div className="mx-auto grid w-full max-w-6xl gap-12 px-6 py-14 md:grid-cols-[1.5fr_2fr] md:py-18">
         <div>
           <div className="font-display text-xl font-medium tracking-[-0.01em] text-[#f4f2ed]">MirrorNeuron</div>
-          <p className="mt-3 max-w-xs text-sm leading-6 text-[#777671]">
+          <p className="mt-3 max-w-xs text-sm leading-6 text-mn-muted">
             Your AI on your machines.
           </p>
-          <div className="mt-8 text-xs text-[#5f5e59]">
+          <div className="mt-8 text-xs text-mn-muted">
             © {new Date().getFullYear()} {siteConfig.legalName}
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-8 sm:grid-cols-3">
+        <div className="grid grid-cols-2 gap-8 sm:grid-cols-4">
           {footerGroups.map((group) => (
             <div key={group.title}>
-              <h2 className="font-sans text-[0.65rem] font-medium uppercase tracking-[0.18em] text-[#777671]">
+              <h2 className="font-sans text-[0.65rem] font-medium uppercase tracking-[0.18em] text-mn-muted">
                 {group.title}
               </h2>
               <ul className="mt-4 space-y-3 text-sm text-[#aaa9a3]">

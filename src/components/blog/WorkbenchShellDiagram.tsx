@@ -46,7 +46,7 @@ export default function WorkbenchShellDiagram({
               <span className="text-[0.68rem] text-[#aaa9a3]">Bracket study / version 4</span>
             </div>
             <div className="flex items-center gap-3">
-              <span className="rounded-md border border-white/[0.08] px-2 py-1 text-[0.6rem] text-[#777671]">2 workers</span>
+              <span className="rounded-md border border-white/[0.08] px-2 py-1 text-[0.6rem] text-mn-muted">2 workers</span>
               <span className="flex items-center gap-1.5 text-[0.62rem] text-[#9dc5bc]">
                 <span className="h-1.5 w-1.5 rounded-full bg-[#56ccf2]" />
                 Synced
@@ -59,14 +59,14 @@ export default function WorkbenchShellDiagram({
               <RegionLabel number="1">Object tree</RegionLabel>
               <div className="mt-5 space-y-1 text-[0.68rem]">
                 <div className="rounded-md bg-white/[0.04] px-3 py-2 text-[#d2d0ca]">▾ bracket-v4</div>
-                <div className="px-3 py-1.5 pl-7 text-[#777671]">Base plate</div>
+                <div className="px-3 py-1.5 pl-7 text-mn-muted">Base plate</div>
                 <div className="rounded-md border border-[#527a72]/60 bg-[#14201d] px-3 py-1.5 pl-7 text-[#b8ddd5]">Upper rib</div>
-                <div className="px-3 py-1.5 pl-7 text-[#777671]">Mount points</div>
-                <div className="px-3 py-1.5 pl-7 text-[#777671]">Material</div>
+                <div className="px-3 py-1.5 pl-7 text-mn-muted">Mount points</div>
+                <div className="px-3 py-1.5 pl-7 text-mn-muted">Material</div>
               </div>
               <div className="mt-6 border-t border-white/[0.07] pt-4">
                 <div className="text-[0.56rem] uppercase tracking-[0.12em] text-[#55544f]">Versions</div>
-                <div className="mt-2 space-y-2 text-[0.64rem] text-[#777671]">
+                <div className="mt-2 space-y-2 text-[0.64rem] text-mn-muted">
                   <div className="flex justify-between"><span>v4 proposal</span><span className="text-[#9dc5bc]">current</span></div>
                   <div className="flex justify-between"><span>v3 baseline</span><span>12:42</span></div>
                 </div>
@@ -76,7 +76,7 @@ export default function WorkbenchShellDiagram({
             <section className="relative min-h-[330px] overflow-hidden bg-[#090a09] p-4" aria-label="Main workspace region">
               <div className="flex items-center justify-between">
                 <RegionLabel number="2">Main workspace</RegionLabel>
-                <div className="flex rounded-md border border-white/[0.08] bg-[#111210] p-0.5 text-[0.58rem] text-[#66655f]">
+                <div className="flex rounded-md border border-white/[0.08] bg-[#111210] p-0.5 text-[0.58rem] text-mn-muted">
                   <span className="rounded bg-white/[0.06] px-2 py-1 text-[#cbc9c2]">Model</span>
                   <span className="px-2 py-1">Stress</span>
                   <span className="px-2 py-1">Compare</span>
@@ -125,9 +125,9 @@ export default function WorkbenchShellDiagram({
               <div className="rounded-lg border border-white/[0.08] bg-[#111210] p-3">
                 <div className="flex items-center justify-between">
                   <RegionLabel number="4">Plan and operations</RegionLabel>
-                  <span className="text-[0.58rem] text-[#777671]">2 / 5 complete</span>
+                  <span className="text-[0.58rem] text-mn-muted">2 / 5 complete</span>
                 </div>
-                <div className="mt-3 flex items-center gap-2 text-[0.62rem] text-[#777671]">
+                <div className="mt-3 flex items-center gap-2 text-[0.62rem] text-mn-muted">
                   <span className="text-[#9dc5bc]">✓ Select object</span><span>→</span>
                   <span className="text-[#9dc5bc]">✓ Draft proposal</span><span>→</span>
                   <span className="text-[#d2d0ca]">Confirm load case</span><span>→</span>
@@ -143,7 +143,7 @@ export default function WorkbenchShellDiagram({
             <div className="mt-3 flex items-center gap-3 rounded-lg border border-white/[0.09] bg-[#111210] px-4 py-3">
               <RegionLabel number="6">Command channel</RegionLabel>
               <span className="h-4 w-px bg-white/[0.08]" />
-              <span className="text-[0.66rem] text-[#66655f]">Ask, point, sketch, attach, or delegate…</span>
+              <span className="text-[0.66rem] text-mn-muted">Ask, point, sketch, attach, or delegate…</span>
             </div>
           </div>
         </div>

@@ -1,225 +1,226 @@
 import fs from 'fs';
 import path from 'path';
+// The extension lets scripts/sync-blueprints.mjs load this file with plain Node.
+import { siteConfig } from './site.ts';
 
 const blueprintsPath = path.join(
   process.cwd(),
   'src/content/blueprints/blueprints.jsonl',
 );
 
-const blueprintCatalogUrl =
-  'https://raw.githubusercontent.com/MirrorNeuronLab/mn-blueprints/main/index.json';
-const blueprintCategoriesUrl =
-  'https://raw.githubusercontent.com/MirrorNeuronLab/mn-blueprints/main/category.json';
+const blueprintRawUrl =
+  'https://raw.githubusercontent.com/MirrorNeuronLab/mn-blueprints/main';
 
-const categoryOrder = [
-  'Finance',
-  'Science',
-  'Runtime',
-];
-
-function categoryRank(category: string, orderedCategories: string[] = categoryOrder) {
-  const rank = orderedCategories.indexOf(category);
-  return rank === -1 ? orderedCategories.length : rank;
-}
+// Runtime demos exercise one feature each. They are the default category and are
+// listed after complete workflows.
+const demoCategory = 'Runtime';
 
 export type Blueprint = {
   slug: string;
-  folder: string;
   name: string;
   summary: string;
   category: string;
   tags: string[];
-  updatedAt?: string;
+  version: string;
   command: string;
   href: string;
-  graphId: string;
-  jobName: string;
-  recoveryMode: 'local_restart' | 'cluster_recover';
-  nodeCount: number;
-  daemon: boolean;
-  docs: 'README' | 'Manifest';
   targetUsers: string;
-  simulationType: string;
   output: string;
   runtimeFeatures: string[];
 };
 
-type RemoteBlueprint = {
-  category?: string;
-  description?: string;
-  graph_id?: string;
-  id?: string;
-  job_name?: string;
+type BlueprintManifest = {
   name?: string;
-  path?: string;
-  type?: string;
-  workflow_id?: string;
+  tagline?: string;
+  description?: string;
+  version?: string;
+};
+
+// Product metadata is optional. Newer packages nest it under `product`; the
+// runtime demos also repeat it at the top level under slightly different names.
+type BlueprintProduct = {
+  category?: string;
+  output?: string;
+  runtime_features?: string[];
+  target_user?: string;
   product?: {
-    benefit?: string;
-    one_line?: string;
     output?: string;
     runtime_features?: string[];
-    simulation_type?: string;
     target_users?: string;
   };
 };
 
-type RemoteCategory = {
-  name?: string;
-  slug?: string;
+type BlueprintCategoryCatalog = {
+  categories?: { name?: string }[];
 };
 
-type RemoteCategoryCatalog = {
-  categories?: RemoteCategory[];
+export type BlueprintCatalog = {
+  blueprints: Blueprint[];
+  categories: string[];
 };
 
-function sortBlueprints(
-  blueprints: Blueprint[],
-  orderedCategories: string[] = categoryOrder,
-) {
-  return blueprints.sort((a, b) => {
-    const categoryDelta =
-      categoryRank(a.category, orderedCategories) -
-      categoryRank(b.category, orderedCategories);
-
-    if (categoryDelta !== 0) {
-      return categoryDelta;
-    }
-
-    return a.name.localeCompare(b.name);
+async function fetchCatalogJson<T>(filePath: string): Promise<T | null> {
+  const response = await fetch(`${blueprintRawUrl}/${filePath}`, {
+    next: {
+      revalidate: 60 * 60,
+      tags: ['blueprint-catalog'],
+    },
   });
-}
 
-function localBlueprints(): Blueprint[] {
-  if (!fs.existsSync(blueprintsPath)) {
-    return [];
-  }
-
-  return sortBlueprints(
-    fs
-      .readFileSync(blueprintsPath, 'utf8')
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as Blueprint),
-  );
-}
-
-function createTags(item: RemoteBlueprint, runtimeFeatures: string[]) {
-  const category = item.category ? [item.category.toLowerCase()] : [];
-  const pathTags = (item.path ?? item.id ?? '')
-    .split(/[_/-]/)
-    .map((tag) => tag.trim().toLowerCase())
-    .filter(Boolean);
-  const featureTags = runtimeFeatures.map((feature) =>
-    feature.trim().toLowerCase().replace(/\s+/g, '-'),
-  );
-
-  return Array.from(new Set([...category, ...pathTags, ...featureTags]));
-}
-
-function normalizeRemoteBlueprint(item: RemoteBlueprint): Blueprint | null {
-  if (!item.id || !item.name) {
+  if (response.status === 404) {
     return null;
   }
 
-  const folder = item.path ?? item.id;
-  const runtimeFeatures = item.product?.runtime_features ?? [];
-  const isDaemon = item.type === 'service';
+  if (!response.ok) {
+    throw new Error(`${filePath} returned ${response.status}`);
+  }
+
+  return (await response.json()) as T;
+}
+
+function createTags(id: string, category: string, runtimeFeatures: string[]) {
+  return Array.from(
+    new Set(
+      [category, ...id.split(/[_-]/), ...runtimeFeatures]
+        .map((tag) => tag.trim().toLowerCase().replace(/\s+/g, '-'))
+        .filter(Boolean),
+    ),
+  );
+}
+
+// `id` is the catalog ID, which is also the folder name. The ID inside a
+// package manifest can differ, so links and commands are built from the catalog.
+async function fetchBlueprint(id: string): Promise<Blueprint> {
+  const [manifest, metadata] = await Promise.all([
+    fetchCatalogJson<BlueprintManifest>(`${id}/manifest.json`),
+    fetchCatalogJson<BlueprintProduct>(`${id}/extensions/product.json`),
+  ]);
+
+  if (!manifest?.name || !manifest.version) {
+    throw new Error(`${id}/manifest.json is missing or incomplete`);
+  }
+
+  const product = metadata?.product;
+  const category = metadata?.category ?? demoCategory;
+  const runtimeFeatures =
+    product?.runtime_features ?? metadata?.runtime_features ?? [];
 
   return {
-    slug: item.id,
-    folder,
-    name: item.name,
-    summary:
-      item.product?.one_line ?? item.product?.benefit ?? item.description ?? '',
-    category: item.category ?? 'Runtime',
-    tags: createTags(item, runtimeFeatures),
-    command: `mn blueprint run ${item.id}`,
-    href: `https://github.com/MirrorNeuronLab/mn-blueprints/tree/main/${folder}`,
-    graphId: item.workflow_id ?? item.graph_id ?? `${item.id}_v1`,
-    jobName: item.job_name ?? item.id.replaceAll('_', '-'),
-    recoveryMode: isDaemon ? 'cluster_recover' : 'local_restart',
-    nodeCount: 0,
-    daemon: isDaemon,
-    docs: 'README',
-    targetUsers: item.product?.target_users ?? 'Teams building durable AI workflows.',
-    simulationType: item.product?.simulation_type ?? 'Runnable workflow blueprint.',
-    output: item.product?.output ?? 'Reviewable workflow output and run artifacts.',
+    slug: id,
+    name: manifest.name,
+    summary: manifest.description ?? manifest.tagline ?? '',
+    category,
+    tags: createTags(id, category, runtimeFeatures),
+    version: manifest.version,
+    command: `mn blueprint run ${id}`,
+    href: `${siteConfig.blueprintSourceUrl}/${id}`,
+    targetUsers:
+      product?.target_users ??
+      metadata?.target_user ??
+      'Teams building durable AI workflows.',
+    output:
+      product?.output ??
+      metadata?.output ??
+      'Reviewable workflow output and run artifacts.',
     runtimeFeatures,
   };
 }
 
-function categoryNames(payload: unknown) {
-  if (!payload || typeof payload !== 'object') {
+function readSnapshot(): Blueprint[] {
+  if (!fs.existsSync(blueprintsPath)) {
     return [];
   }
 
-  const categories = (payload as RemoteCategoryCatalog).categories;
-
-  if (!Array.isArray(categories)) {
-    return [];
-  }
-
-  return categories
-    .map((category) =>
-      typeof category?.name === 'string' ? category.name.trim() : '',
-    )
-    .filter((category): category is string => Boolean(category));
+  return fs
+    .readFileSync(blueprintsPath, 'utf8')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as Blueprint);
 }
 
-export async function getBlueprints(): Promise<Blueprint[]> {
+function createCatalog(
+  blueprints: Blueprint[],
+  categoryOrder: string[],
+): BlueprintCatalog {
+  // Follow the remote category order, then categories it does not list yet,
+  // then the runtime demos.
+  const rank = (category: string) => {
+    if (category === demoCategory) {
+      return categoryOrder.length + 1;
+    }
+
+    const index = categoryOrder.indexOf(category);
+    return index === -1 ? categoryOrder.length : index;
+  };
+  const sorted = [...blueprints].sort(
+    (a, b) =>
+      rank(a.category) - rank(b.category) ||
+      a.category.localeCompare(b.category) ||
+      a.name.localeCompare(b.name),
+  );
+
+  return {
+    blueprints: sorted,
+    categories: Array.from(new Set(sorted.map(({ category }) => category))),
+  };
+}
+
+/** Loads the public catalog. `failures` lists blueprints that did not load. */
+export async function fetchRemoteCatalog() {
+  const [index, categoryCatalog] = await Promise.all([
+    fetchCatalogJson<unknown>('index.json'),
+    fetchCatalogJson<BlueprintCategoryCatalog>('category.json').catch(
+      () => null,
+    ),
+  ]);
+
+  const ids = Array.isArray(index)
+    ? index.filter((id): id is string => typeof id === 'string')
+    : [];
+
+  if (ids.length === 0) {
+    throw new Error('index.json does not list any blueprint IDs');
+  }
+
+  const results = await Promise.allSettled(ids.map(fetchBlueprint));
+  const blueprints: Blueprint[] = [];
+  const failures: { id: string; reason: unknown }[] = [];
+
+  results.forEach((result, position) => {
+    if (result.status === 'fulfilled') {
+      blueprints.push(result.value);
+    } else {
+      failures.push({ id: ids[position], reason: result.reason });
+    }
+  });
+
+  const categoryOrder = (categoryCatalog?.categories ?? [])
+    .map(({ name }) => name?.trim())
+    .filter((name): name is string => Boolean(name));
+
+  return { blueprints, categoryOrder, failures };
+}
+
+export async function getBlueprintCatalog(): Promise<BlueprintCatalog> {
   try {
-    const [blueprintResponse, categoryResponse] = await Promise.all([
-      fetch(blueprintCatalogUrl, {
-        next: {
-          revalidate: 60 * 60,
-          tags: ['blueprint-catalog'],
-        },
-      }),
-      fetch(blueprintCategoriesUrl, {
-        next: {
-          revalidate: 60 * 60,
-          tags: ['blueprint-categories'],
-        },
-      }),
-    ]);
+    const { blueprints, categoryOrder, failures } = await fetchRemoteCatalog();
 
-    if (!blueprintResponse.ok) {
-      return localBlueprints();
+    if (failures.length > 0) {
+      console.warn('Using saved metadata for blueprints that failed to load', failures);
+      const failedIds = new Set(failures.map(({ id }) => id));
+      blueprints.push(
+        ...readSnapshot().filter(({ slug }) => failedIds.has(slug)),
+      );
     }
 
-    const catalog = (await blueprintResponse.json()) as RemoteBlueprint[];
-
-    if (!Array.isArray(catalog)) {
-      return localBlueprints();
+    if (blueprints.length === 0) {
+      throw new Error('no blueprint metadata could be loaded');
     }
 
-    let orderedCategories: string[] = [];
-
-    if (categoryResponse.ok) {
-      try {
-        orderedCategories = categoryNames(await categoryResponse.json());
-      } catch {
-        orderedCategories = [];
-      }
-    }
-    const categorySortOrder = orderedCategories.length
-      ? orderedCategories
-      : categoryOrder;
-
-    const blueprints = catalog
-      .map(normalizeRemoteBlueprint)
-      .filter((blueprint): blueprint is Blueprint => Boolean(blueprint));
-
-    return blueprints.length > 0
-      ? sortBlueprints(blueprints, categorySortOrder)
-      : localBlueprints();
-  } catch {
-    return localBlueprints();
+    return createCatalog(blueprints, categoryOrder);
+  } catch (error) {
+    console.error('Falling back to the saved blueprint catalog', error);
+    return createCatalog(readSnapshot(), []);
   }
-}
-
-export function getBlueprintCategories(blueprints: Blueprint[]) {
-  return Array.from(new Set(blueprints.map((blueprint) => blueprint.category)));
 }

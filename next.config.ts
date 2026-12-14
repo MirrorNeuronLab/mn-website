@@ -1,19 +1,23 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  images: {
-    remotePatterns: [
-      {
-        protocol: "https",
-        hostname: "i.imgur.com",
-      },
-    ],
-  },
   async redirects() {
     return [
       {
+        source: "/blog/agents-need-an-operating-model",
+        destination:
+          "/blog/agents-need-an-operating-model-not-just-prompts",
+        permanent: true,
+      },
+      {
+        source: "/blog/workflow-is-becoming-the-software-ai-agent-workflow-stack",
+        destination: "/blog/workflow-is-becoming-the-software-survey",
+        permanent: true,
+      },
+      {
         source: "/blog/01-agents-need-an-operating-model",
-        destination: "/blog/agents-need-an-operating-model",
+        destination:
+          "/blog/agents-need-an-operating-model-not-just-prompts",
         permanent: true,
       },
       {
@@ -89,13 +93,13 @@ const nextConfig: NextConfig = {
       {
         source: "/blog/14-the-future-of-autonomous-devops",
         destination:
-          "/blog/workflow-is-becoming-the-software-ai-agent-workflow-stack",
+          "/blog/workflow-is-becoming-the-software-survey",
         permanent: true,
       },
       {
         source: "/blog/the-future-of-autonomous-devops",
         destination:
-          "/blog/workflow-is-becoming-the-software-ai-agent-workflow-stack",
+          "/blog/workflow-is-becoming-the-software-survey",
         permanent: true,
       },
     ];

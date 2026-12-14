@@ -30,7 +30,7 @@ export function WorkflowFirstSection() {
 
       <div className="mx-auto mt-10 max-w-3xl overflow-hidden rounded-2xl border border-white/[0.08] bg-[#11110f]/80">
         <div className="grid grid-cols-2 divide-x divide-white/[0.07] border-b border-white/[0.08] bg-white/[0.02]">
-          <div className="px-4 py-3 font-mono text-[0.68rem] uppercase tracking-[0.14em] text-[#777671] sm:px-6">
+          <div className="px-4 py-3 font-mono text-[0.68rem] uppercase tracking-[0.14em] text-mn-muted sm:px-6">
             Open-ended agent
           </div>
           <div className="bg-[#56ccf2]/[0.05] px-4 py-3 font-mono text-[0.68rem] uppercase tracking-[0.14em] text-[#56ccf2] sm:px-6">
@@ -44,7 +44,7 @@ export function WorkflowFirstSection() {
               className="grid grid-cols-2 divide-x divide-white/[0.07]"
             >
               <div className="flex items-center gap-3 px-4 py-3.5 sm:px-6">
-                <span className="font-mono text-[0.65rem] text-[#66655f]">
+                <span className="font-mono text-[0.65rem] text-mn-muted">
                   0{index + 1}
                 </span>
                 <span className="rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 font-mono text-[0.65rem] text-[#aaa9a3] sm:text-xs">

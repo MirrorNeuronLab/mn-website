@@ -35,12 +35,14 @@
   --mn-page-glow: none;
   --mn-ai-soft-gradient: #11110f;
   --mn-ai-divider-gradient: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.12), transparent);
+  /* Dimmest text color that keeps a 4.5:1 contrast ratio on page surfaces. */
+  --mn-text-muted: #888781;
   --mn-shell-bg: #080807;
   --mn-shell-surface: #0f0f0e;
   --mn-shell-border: rgb(255 255 255 / 0.12);
   --mn-shell-label: rgb(133 132 126);
   --mn-shell-code: rgb(226 241 237);
-  --mn-shell-prompt: rgb(118 117 112);
+  --mn-shell-prompt: var(--mn-text-muted);
   --mn-shell-font-size: 0.875rem;
   --mn-shell-line-height: 1.5rem;
 }
@@ -73,6 +75,7 @@
   --font-sans: var(--font-inter);
   --font-mono: var(--font-jetbrains-mono);
   --font-display: var(--font-inter);
+  --color-mn-muted: var(--mn-text-muted);
   --color-mn-shell-bg: var(--mn-shell-bg);
   --color-mn-shell-surface: var(--mn-shell-surface);
   --color-mn-shell-border: var(--mn-shell-border);
@@ -161,7 +164,7 @@
   }
 
   .mn-page-back {
-    @apply mb-8 inline-flex items-center gap-2 text-sm font-medium text-[#777671] transition-colors hover:text-white;
+    @apply mb-8 inline-flex items-center gap-2 text-sm font-medium text-mn-muted transition-colors hover:text-white;
   }
 
   .mn-page-header {
@@ -228,7 +231,7 @@
   }
 
   .mn-eyebrow-muted {
-    @apply font-mono text-[0.68rem] uppercase tracking-[0.14em] text-[#777671];
+    @apply font-mono text-[0.68rem] uppercase tracking-[0.14em] text-mn-muted;
   }
 
   .mn-gradient-text {
@@ -296,7 +299,7 @@
   }
 
   .mn-shell-copy-compact {
-    @apply inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.035] text-[#777671] transition-colors hover:border-white/25 hover:bg-white/[0.06] hover:text-[#dbedfa];
+    @apply inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.035] text-mn-muted transition-colors hover:border-white/25 hover:bg-white/[0.06] hover:text-[#dbedfa];
   }
 
   @media (max-width: 640px) {
@@ -349,35 +352,6 @@
   .mn-secondary-action:hover {
     @apply border-white/30 bg-white/5 text-white;
   }
-
-  @keyframes accordion-down {
-    from {
-      height: 0;
-    }
-
-    to {
-      height: var(--radix-accordion-content-height);
-    }
-  }
-
-  @keyframes accordion-up {
-    from {
-      height: var(--radix-accordion-content-height);
-    }
-
-    to {
-      height: 0;
-    }
-  }
-
-  .animate-accordion-down {
-    animation: accordion-down 0.2s ease-out;
-  }
-
-  .animate-accordion-up {
-    animation: accordion-up 0.2s ease-out;
-  }
-
 }
 
 body {

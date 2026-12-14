@@ -1,4 +1,4 @@
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, ArrowUpRight } from 'lucide-react';
 import TrackedLink from '@/components/TrackedLink';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -30,7 +30,7 @@ export function QuickstartSection() {
               <span className="h-2.5 w-2.5 rounded-full bg-white/[0.12]" />
               <span className="h-2.5 w-2.5 rounded-full bg-white/[0.12]" />
             </div>
-            <span className="font-mono text-[0.68rem] text-[#777671]">
+            <span className="font-mono text-[0.68rem] text-mn-muted">
               bash — mirrorneuron quickstart
             </span>
             <span className="font-mono text-[0.65rem] text-[#56ccf2]">
@@ -49,8 +49,8 @@ export function QuickstartSection() {
             />
             <Separator className="bg-white/[0.08]" />
             <ShellCommand
-              command="mn blueprint run vc_assistant"
-              label="2. Run a resilient blueprint"
+              command={siteConfig.quickstartCommand}
+              label="2. Run a working blueprint"
               eventName="copy_quickstart_example_command"
               eventParams={{ location: 'quickstart' }}
               copyControl="icon"
@@ -59,14 +59,37 @@ export function QuickstartSection() {
           </div>
         </div>
 
-        <div className="mt-8 text-center">
-          <Button asChild variant="link" className="text-xs sm:text-sm text-[#56ccf2] hover:text-[#9be1fa]">
+        <div className="mx-auto mt-6 max-w-2xl space-y-3 text-center text-sm leading-7 text-[#888781]">
+          <p>
+            If your shell can&apos;t find <code className="font-mono text-[#deddd8]">mn</code>{' '}
+            after installing, open a new terminal.
+          </p>
+          <p>
+            VC Assistant reads the sample startup documents it ships with and
+            writes a report for each company, plus an index of the batch.
+          </p>
+        </div>
+
+        <div className="mt-8 flex flex-wrap items-center justify-center gap-x-8 gap-y-3">
+          <Button asChild variant="link" className="text-sm text-[#56ccf2] hover:text-[#9be1fa]">
             <TrackedLink
-              href="/blog"
-              eventName="click_blog_index_cta"
+              href={`${siteConfig.docsUrl}/docs/quickstart`}
+              target="_blank"
+              rel="noreferrer"
+              eventName="click_quickstart_docs"
               eventParams={{ location: 'quickstart_footer' }}
             >
-              Explore all articles in the engineering blog
+              Follow the full quickstart
+              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </TrackedLink>
+          </Button>
+          <Button asChild variant="link" className="text-sm text-[#56ccf2] hover:text-[#9be1fa]">
+            <TrackedLink
+              href="/blueprints"
+              eventName="click_quickstart_blueprints"
+              eventParams={{ location: 'quickstart_footer' }}
+            >
+              Browse all blueprints
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </TrackedLink>
           </Button>

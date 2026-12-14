@@ -39,13 +39,17 @@ export default function ScienceUseCase() {
           text: 'Keep job metadata, events, and terminal state inspectable and recovery-aware after interruptions.',
         },
       ]}
-      blueprintsTitle="Start from a working research loop."
+      blueprintsTitle="Start from the building blocks of a long run."
       blueprints={[
         {
-          title: 'Ecosystem Science Research',
-          text: 'Run a deterministic multi-region ecosystem simulation and use one LLM to explain the frozen scientific result.',
-          href: 'https://github.com/MirrorNeuronLab/mn-blueprints/tree/main/ecosystem_science_research',
-          slug: 'ecosystem_science_research',
+          title: 'DAG Scatter Gather',
+          text: 'Map a set of records to parallel tasks, accept results in any order, and reduce them once in input order.',
+          slug: 'demo_dag_scatter_gather',
+        },
+        {
+          title: 'Checkpoint Replay',
+          text: 'Checkpoint each processed event and replay the saved result when a duplicate arrives, instead of doing the work twice.',
+          slug: 'demo_checkpoint_replay',
         },
       ]}
       closingTitle="Keep infrastructure from becoming another research project."

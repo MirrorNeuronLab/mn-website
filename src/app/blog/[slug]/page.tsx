@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { ArrowLeft, ArrowUp, ArrowUpRight } from 'lucide-react';
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
-import { absoluteUrl, jsonLd, siteConfig } from '@/lib/site';
+import { absoluteUrl, feedAlternate, jsonLd, siteConfig } from '@/lib/site';
 import { blogMdxComponents } from '@/components/blog/BlogMdxComponents';
 import BlogTableOfContents from '@/components/blog/BlogTableOfContents';
 import LlmArenaRace from '@/components/blog/LlmArenaRace';
@@ -54,6 +54,10 @@ export async function generateMetadata({
   }
 
   const url = absoluteUrl(`/blog/${slug}`);
+  const image = {
+    url: absoluteUrl(post.coverImage ?? siteConfig.ogImagePath),
+    alt: post.coverImage ? (post.coverImageAlt ?? post.title) : siteConfig.imageAlt,
+  };
 
   return {
     title: post.title,
@@ -61,6 +65,7 @@ export async function generateMetadata({
     keywords: post.tags,
     alternates: {
       canonical: url,
+      types: feedAlternate,
     },
     openGraph: {
       title: post.title,
@@ -68,16 +73,16 @@ export async function generateMetadata({
       url,
       type: 'article',
       publishedTime: post.date,
-      modifiedTime: post.date,
+      modifiedTime: post.updated ?? post.date,
       authors: [post.author],
       siteName: siteConfig.name,
-      images: post.coverImage ? [{ url: post.coverImage, alt: post.coverImageAlt }] : undefined,
+      images: [image],
     },
     twitter: {
       card: 'summary_large_image',
       title: post.title,
       description: post.excerpt,
-      images: post.coverImage ? [post.coverImage] : undefined,
+      images: [image],
     },
   };
 }
@@ -113,7 +118,7 @@ export default async function BlogPost({ params }: { params: Promise<{ slug: str
             description: post.excerpt,
             keywords: post.tags,
             datePublished: post.date,
-            dateModified: post.date,
+            dateModified: post.updated ?? post.date,
             inLanguage: 'en-US',
             author: {
               '@type': 'Person',
@@ -131,7 +136,7 @@ export default async function BlogPost({ params }: { params: Promise<{ slug: str
                 url: absoluteUrl('/mn-logo.svg'),
               },
             },
-            image: post.coverImage,
+            image: absoluteUrl(post.coverImage ?? siteConfig.ogImagePath),
           }),
         }}
       />
@@ -156,6 +161,15 @@ export default async function BlogPost({ params }: { params: Promise<{ slug: str
               <span className={styles.author}>{post.author}</span>
               <span aria-hidden="true">/</span>
               <time dateTime={post.date}>{formatBlogDate(post.date)}</time>
+              {post.updated ? (
+                <>
+                  <span aria-hidden="true">/</span>
+                  <span>
+                    Updated{' '}
+                    <time dateTime={post.updated}>{formatBlogDate(post.updated)}</time>
+                  </span>
+                </>
+              ) : null}
               <span aria-hidden="true">/</span>
               <span>{readingMinutes} min read</span>
             </div>

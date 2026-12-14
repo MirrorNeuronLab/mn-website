@@ -6,12 +6,15 @@ export const siteConfig = {
   siteUrl: 'https://www.mirrorneuron.io/',
   docsUrl: 'https://doc.mirrorneuron.io',
   repoUrl: 'https://github.com/MirrorNeuronLab/MirrorNeuron',
+  blueprintSourceUrl:
+    'https://github.com/MirrorNeuronLab/mn-blueprints/tree/main',
   slackUrl:
     'https://join.slack.com/t/mirrorneuron/shared_invite/zt-3ul7awxbl-k_uc1sLhxx05L~AbTdBugw',
   discordUrl: 'https://discord.gg/XmSQqFEz',
   googleAnalyticsId: 'G-JYSGWRMB1R',
   changelogUrl: 'https://github.com/MirrorNeuronLab/MirrorNeuron/releases',
   installCommand: 'curl -fsSL https://mirrorneuron.io/install.sh | bash',
+  quickstartCommand: 'mn blueprint run vc_assistant',
   ogImagePath: '/og/mirrorneuron-home.png',
   title: 'MirrorNeuron — Local AI Agent Runtime for Durable Workflows',
   description:
@@ -35,12 +38,12 @@ export const useCaseLinks = [
   {
     title: 'Finance',
     href: '/use-cases/finance',
-    description: 'Durable market simulations and risk monitors',
+    description: 'Document review and diligence near private data',
   },
   {
     title: 'Science & Research',
     href: '/use-cases/science',
-    description: 'Long-running research workflows near private data',
+    description: 'Parallel, resumable analysis near private data',
   },
   {
     title: 'Agent Workflows',
@@ -52,6 +55,10 @@ export const useCaseLinks = [
 export function absoluteUrl(path = '/') {
   return new URL(path, siteConfig.siteUrl).toString();
 }
+
+export const feedAlternate = {
+  'application/rss+xml': absoluteUrl('/feed.xml'),
+};
 
 export function jsonLd(data: unknown) {
   return JSON.stringify(data).replace(/</g, '\\u003c');
@@ -85,6 +92,7 @@ export function createMetadata({
     category: 'technology',
     alternates: {
       canonical: url,
+      types: feedAlternate,
     },
     openGraph: {
       title: fullTitle,

@@ -115,7 +115,7 @@ export default function BlogChart({
         onClick={() => setView('chart')}
         aria-pressed={view === 'chart'}
         className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[0.68rem] font-medium outline-none transition-colors focus-visible:ring-1 focus-visible:ring-[#56ccf2]/70 ${
-          view === 'chart' ? 'bg-white/[0.08] text-[#f4f2ed]' : 'text-[#777671] hover:text-[#cbc9c2]'
+          view === 'chart' ? 'bg-white/[0.08] text-[#f4f2ed]' : 'text-mn-muted hover:text-[#cbc9c2]'
         }`}
       >
         <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -126,7 +126,7 @@ export default function BlogChart({
         onClick={() => setView('data')}
         aria-pressed={view === 'data'}
         className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[0.68rem] font-medium outline-none transition-colors focus-visible:ring-1 focus-visible:ring-[#56ccf2]/70 ${
-          view === 'data' ? 'bg-white/[0.08] text-[#f4f2ed]' : 'text-[#777671] hover:text-[#cbc9c2]'
+          view === 'data' ? 'bg-white/[0.08] text-[#f4f2ed]' : 'text-mn-muted hover:text-[#cbc9c2]'
         }`}
       >
         <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -158,7 +158,7 @@ export default function BlogChart({
                 aria-pressed={isActive}
                 onClick={() => toggleSeries(item.key)}
                 className={`inline-flex items-center gap-2 rounded-sm text-[0.7rem] font-medium outline-none transition-colors focus-visible:ring-1 focus-visible:ring-[#56ccf2]/70 ${
-                  isActive ? 'text-[#cbc9c2]' : 'text-[#5f5e59]'
+                  isActive ? 'text-[#cbc9c2]' : 'text-mn-muted'
                 }`}
               >
                 <span
@@ -229,7 +229,7 @@ export default function BlogChart({
               return (
                 <g key={tick}>
                   <line x1={margin.left} x2={width - margin.right} y1={tickY} y2={tickY} stroke="#2b2d29" strokeWidth="1" strokeDasharray="2 5" />
-                  <text x={margin.left - 12} y={tickY + 4} fill="#777671" fontSize="11" textAnchor="end">
+                  <text x={margin.left - 12} y={tickY + 4} fill="var(--mn-text-muted)" fontSize="11" textAnchor="end">
                     {formatNumber(tick, valueSuffix)}
                   </text>
                 </g>
@@ -239,7 +239,7 @@ export default function BlogChart({
             <line x1={margin.left} x2={width - margin.right} y1={zeroY} y2={zeroY} stroke="#4b4d47" strokeWidth="1" />
 
             {yLabel ? (
-              <text x={18} y={margin.top + plotHeight / 2} fill="#777671" fontSize="11" textAnchor="middle" transform={`rotate(-90 18 ${margin.top + plotHeight / 2})`}>
+              <text x={18} y={margin.top + plotHeight / 2} fill="var(--mn-text-muted)" fontSize="11" textAnchor="middle" transform={`rotate(-90 18 ${margin.top + plotHeight / 2})`}>
                 {yLabel}
               </text>
             ) : null}
@@ -350,7 +350,7 @@ export default function BlogChart({
           </table>
         </div>
       ) : (
-        <div className="flex min-h-48 items-center justify-center text-sm text-[#777671]">No chart data is available.</div>
+        <div className="flex min-h-48 items-center justify-center text-sm text-mn-muted">No chart data is available.</div>
       )}
     </BlogFigure>
   );

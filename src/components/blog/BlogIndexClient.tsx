@@ -20,8 +20,22 @@ type BlogIndexClientProps = {
   posts: BlogPostMeta[];
 };
 
-const topicOrder = ['AI', 'Engineering', 'Reliability', 'Security', 'Product'];
 const postsPerPage = 10;
+const minimumPostsPerTopic = 2;
+
+// Topics come from post tags, most used first. One-off tags stay on the post.
+function getTopics(posts: BlogPostMeta[]) {
+  const counts = new Map<string, number>();
+
+  for (const tag of posts.flatMap((post) => post.tags)) {
+    counts.set(tag, (counts.get(tag) ?? 0) + 1);
+  }
+
+  return Array.from(counts)
+    .filter(([, count]) => count >= minimumPostsPerTopic)
+    .sort(([a, countA], [b, countB]) => countB - countA || a.localeCompare(b))
+    .map(([tag]) => tag);
+}
 
 export default function BlogIndexClient({
   featuredPost,
@@ -29,9 +43,7 @@ export default function BlogIndexClient({
 }: BlogIndexClientProps) {
   const [activeTag, setActiveTag] = useState('All');
   const [visibleCount, setVisibleCount] = useState(postsPerPage);
-  const tags = topicOrder.filter((tag) =>
-    posts.some((post) => post.tags.includes(tag)),
-  );
+  const tags = getTopics(posts);
   const filteredPosts =
     activeTag === 'All'
       ? posts
@@ -94,7 +106,7 @@ export default function BlogIndexClient({
           </div>
 
           <div>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#66655f]">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-mn-muted">
               <span>{featuredPost.date}</span>
               <span>{featuredPost.author}</span>
               <Badge>Featured</Badge>
@@ -116,7 +128,7 @@ export default function BlogIndexClient({
       <div className="mt-16">
         <div className="flex flex-col gap-5 border-b border-white/[0.1] pb-5 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <div className="text-[0.66rem] font-medium uppercase tracking-[0.18em] text-[#777671]">
+            <div className="text-[0.66rem] font-medium uppercase tracking-[0.18em] text-mn-muted">
               Writing
             </div>
             <h2 className="mt-2 font-display text-3xl font-normal text-[#f4f2ed]">
@@ -129,16 +141,23 @@ export default function BlogIndexClient({
               <button
                 key={tag}
                 type="button"
+                aria-pressed={activeTag === tag}
                 onClick={() => selectTag(tag)}
                 className={`text-xs transition-colors ${
                   activeTag === tag
                     ? 'text-[#f4f2ed] underline decoration-[#56ccf2] underline-offset-4'
-                    : 'text-[#777671] hover:text-[#deddd8]'
+                    : 'text-mn-muted hover:text-[#deddd8]'
                 }`}
               >
                 {tag}
               </button>
             ))}
+            <a
+              href="/feed.xml"
+              className="text-xs text-mn-muted transition-colors hover:text-[#deddd8]"
+            >
+              RSS
+            </a>
           </div>
         </div>
 
@@ -156,7 +175,7 @@ export default function BlogIndexClient({
               }}
               className="group grid gap-4 border-b border-white/[0.1] py-7 md:grid-cols-[9rem_1fr_auto] md:items-start md:gap-8 md:py-8"
             >
-              <div className="text-xs text-[#66655f]">{post.date}</div>
+              <div className="text-xs text-mn-muted">{post.date}</div>
               <div>
                 <h3 className="font-display text-2xl font-normal leading-tight text-[#f4f2ed] transition-colors group-hover:text-white">
                   {post.title}
@@ -164,13 +183,13 @@ export default function BlogIndexClient({
                 <p className="mt-3 max-w-2xl text-sm leading-6 text-[#888781]">
                   {post.excerpt}
                 </p>
-                <div className="mt-3 flex flex-wrap gap-x-3 text-[0.65rem] uppercase tracking-[0.13em] text-[#66655f]">
+                <div className="mt-3 flex flex-wrap gap-x-3 text-[0.65rem] uppercase tracking-[0.13em] text-mn-muted">
                   {post.tags.map((tag) => (
                     <span key={tag}>{tag}</span>
                   ))}
                 </div>
               </div>
-              <ArrowRight className="hidden h-4 w-4 text-[#66655f] transition-transform group-hover:translate-x-0.5 group-hover:text-[#56ccf2] md:block" />
+              <ArrowRight className="hidden h-4 w-4 text-mn-muted transition-transform group-hover:translate-x-0.5 group-hover:text-[#56ccf2] md:block" />
             </TrackedLink>
           ))}
 

@@ -1,9 +1,9 @@
 import { ArrowRight } from 'lucide-react';
-import Image from 'next/image';
 import TrackedLink from '@/components/TrackedLink';
-import BlueprintModalTrigger from './BlueprintModalTrigger';
 import { WorkflowBackground } from './WorkflowBackground';
 import { Button } from '@/components/ui/button';
+import ShellCommand from '@/components/ui/shell-command';
+import { siteConfig } from '@/lib/site';
 
 export function HeroSection() {
   return (
@@ -14,9 +14,9 @@ export function HeroSection() {
         <div className="absolute left-1/2 top-[-110px] h-[340px] w-[80%] max-w-4xl -translate-x-1/2 rounded-full bg-[#56ccf2]/[0.09] blur-[120px]" />
       </div>
 
-      <div className="mn-container relative z-10 py-20 md:py-28 lg:py-32">
+      <div className="mn-container relative z-10 py-6 md:py-28 lg:py-32">
         {/* Centered Hero Header over workflow background */}
-        <div className="relative mx-auto max-w-3xl rounded-[2rem] px-6 py-10 text-center md:px-12 md:py-12">
+        <div className="relative mx-auto max-w-3xl rounded-[2rem] px-0 py-8 text-center sm:px-6 md:px-12 md:py-12">
           {/* 30% dark backdrop + bloom so copy/CTA stay legible over the full-bleed animation */}
           <div
             className="pointer-events-none absolute inset-0 rounded-[2rem] bg-black/30 shadow-[0_0_90px_24px_rgba(0,0,0,0.30)] backdrop-blur-[2px]"
@@ -30,13 +30,33 @@ export function HeroSection() {
           </h1>
 
           <p className="mx-auto mt-6 max-w-2xl text-sm leading-7 text-[#e2e1db] sm:text-base sm:leading-8 [text-shadow:0_1px_18px_rgba(0,0,0,0.85)]">
-            Bring your work. MirrorNeuron handles execution.
+            The simplest way to run durable AI workflows. Write normal code;
+            MirrorNeuron handles retries, checkpoints, and recovery, without the
+            overhead of Airflow or Temporal.
           </p>
 
-          <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row [filter:drop-shadow(0_4px_16px_rgba(0,0,0,0.6))]">
-            <BlueprintModalTrigger className="h-11 w-48 max-w-full rounded-full bg-[#f4f2ed] px-6 text-sm font-medium text-[#151514] shadow-[0_12px_32px_rgba(0,0,0,0.5)] transition-all hover:bg-white hover:scale-[1.02]">
-              Try it now
-            </BlueprintModalTrigger>
+          <ShellCommand
+            command={siteConfig.installCommand}
+            label="Install"
+            eventName="copy_install_command"
+            eventParams={{ location: 'hero' }}
+            variant="compact"
+            className="mx-auto mt-8 max-w-xl text-left"
+          />
+
+          <div className="mt-5 flex flex-col items-center justify-center gap-3 sm:flex-row [filter:drop-shadow(0_4px_16px_rgba(0,0,0,0.6))]">
+            <Button
+              asChild
+              className="h-11 w-48 max-w-full px-6 text-sm shadow-[0_12px_32px_rgba(0,0,0,0.5)] transition-all hover:scale-[1.02]"
+            >
+              <TrackedLink
+                href="/#quickstart"
+                eventName="click_get_started"
+                eventParams={{ location: 'hero' }}
+              >
+                Run a blueprint
+              </TrackedLink>
+            </Button>
 
             <Button
               asChild
@@ -44,8 +64,8 @@ export function HeroSection() {
               className="h-11 w-48 max-w-full rounded-full border-white/20 bg-[#0c0c0b]/60 px-6 text-sm text-[#f4f2ed] shadow-[0_8px_24px_rgba(0,0,0,0.45)] backdrop-blur-md transition-all hover:border-white/30 hover:bg-[#0c0c0b]/80"
             >
               <TrackedLink
-                href="https://github.com/MirrorNeuronLab/MirrorNeuron"
-                eventName="click_why_cta"
+                href={siteConfig.repoUrl}
+                eventName="open_github"
                 eventParams={{ location: 'hero' }}
                 target="_blank"
                 rel="noreferrer"
@@ -60,20 +80,8 @@ export function HeroSection() {
             <span className="font-mono">MIT licensed</span>
             <span aria-hidden="true">·</span>
             <span className="font-mono">macOS, Linux &amp; WSL2</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono">Docker required</span>
           </div>
 
-          <div className="mt-8 flex justify-center">
-            <Image
-              src="/no-cloud.png"
-              alt="No cloud required"
-              width={192}
-              height={192}
-              priority
-              className="h-24 w-24 drop-shadow-md select-none"
-            />
-          </div>
           </div>
         </div>
       </div>

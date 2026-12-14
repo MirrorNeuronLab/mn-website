@@ -44,13 +44,11 @@ export default function AiWorkerUseCase() {
         {
           title: 'Python SDK Workflow',
           text: 'Compile and run a decorated two-agent workflow, then adapt the stages and tools to your own background work.',
-          href: 'https://github.com/MirrorNeuronLab/mn-blueprints/tree/main/demo_python_sdk_workflow',
           slug: 'demo_python_sdk_workflow',
         },
         {
           title: 'Stream Backpressure',
           text: 'Process a finite burst through a bounded queue and keep pressure handling inside the workflow runtime.',
-          href: 'https://github.com/MirrorNeuronLab/mn-blueprints/tree/main/demo_stream_backpressure',
           slug: 'demo_stream_backpressure',
         },
       ]}

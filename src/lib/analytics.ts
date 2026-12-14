@@ -7,9 +7,7 @@ const MAX_PENDING_EVENTS = 30;
 
 const keyActionEvents = new Set([
   'click_get_started',
-  'open_blueprint_build_modal',
   'copy_install_command',
-  'copy_blueprint_cli_step',
   'copy_blueprint_run_command',
   'copy_quickstart_example_command',
   'copy_blueprint_catalog_command',

@@ -37,7 +37,7 @@ export function PageHeader({
 }: PageHeaderProps) {
   return (
     <>
-      <Button asChild variant="ghost" size="sm" className="mb-10 px-0 text-[#777671] hover:bg-transparent hover:text-white">
+      <Button asChild variant="ghost" size="sm" className="mb-10 px-0 text-mn-muted hover:bg-transparent hover:text-white">
         <Link href={backHref}>
           <ArrowLeft className="h-4 w-4" />
           {backLabel}

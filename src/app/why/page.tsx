@@ -1,6 +1,8 @@
 import { PageShell } from '@/components/ui/page-shell';
 import { WhyHero } from '@/components/why/WhyHero';
 import { WorkflowFirstSection } from '@/components/why/WorkflowFirstSection';
+import { CodeSection } from '@/components/why/CodeSection';
+import { ComparisonSection } from '@/components/why/ComparisonSection';
 import { EdgeSection } from '@/components/why/EdgeSection';
 import { ClosingSection } from '@/components/why/ClosingSection';
 import { absoluteUrl, createMetadata, jsonLd } from '@/lib/site';
@@ -40,6 +42,8 @@ export default function WhyPage() {
 
       <WhyHero />
       <WorkflowFirstSection />
+      <CodeSection />
+      <ComparisonSection />
       <EdgeSection />
       <ClosingSection />
     </PageShell>

@@ -65,7 +65,7 @@ export default function BlogFigure({
       </div>
 
       {caption || note ? (
-        <figcaption className="mt-3 flex max-w-3xl flex-col gap-1 text-[0.72rem] leading-5 text-[#777671] sm:flex-row sm:gap-2">
+        <figcaption className="mt-3 flex max-w-3xl flex-col gap-1 text-[0.72rem] leading-5 text-mn-muted sm:flex-row sm:gap-2">
           {caption ? <span className="text-[#92918b]">{caption}</span> : null}
           {caption && note ? <span className="hidden text-[#4f4e49] sm:inline">·</span> : null}
           {note ? <span>{note}</span> : null}

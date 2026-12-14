@@ -118,7 +118,7 @@ export default function TermsPage() {
           ))}
         </div>
 
-        <p className="mt-8 text-sm leading-7 text-[#777671]">
+        <p className="mt-8 text-sm leading-7 text-mn-muted">
           Privacy details are available in the{' '}
           <Link href="/privacy" className="font-medium text-[#aaa9a3] hover:text-white">
             MirrorNeuron Privacy Policy

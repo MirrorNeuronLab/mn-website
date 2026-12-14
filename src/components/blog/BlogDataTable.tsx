@@ -50,7 +50,7 @@ export default function BlogDataTable({
       note={note}
       contentClassName="bg-[#0d0e0d]"
     >
-      <div className="flex items-center justify-end border-b border-white/[0.07] px-4 py-2 text-[0.65rem] text-[#66655f] sm:hidden">
+      <div className="flex items-center justify-end border-b border-white/[0.07] px-4 py-2 text-[0.65rem] text-mn-muted sm:hidden">
         <MoveHorizontal className="mr-1.5 h-3 w-3" aria-hidden="true" />
         Scroll to compare
       </div>
@@ -74,7 +74,7 @@ export default function BlogDataTable({
                 >
                   <span className="block">{column.label}</span>
                   {column.detail ? (
-                    <span className="mt-1 block text-[0.64rem] font-normal normal-case leading-4 tracking-normal text-[#777671]">
+                    <span className="mt-1 block text-[0.64rem] font-normal normal-case leading-4 tracking-normal text-mn-muted">
                       {column.detail}
                     </span>
                   ) : null}

@@ -102,7 +102,7 @@ function Layer({
         <text
           x={x + 16}
           y={y + 24}
-          fill={accent ? '#9be1fa' : '#777671'}
+          fill={accent ? '#9be1fa' : 'var(--mn-text-muted)'}
           fontSize="12"
           fontFamily={MONO}
           letterSpacing="3"
@@ -165,6 +165,19 @@ function Layer({
   );
 }
 
+// Small screens show these as stacked cards; the diagram below is unreadable there.
+const heroLayers = [
+  { label: 'Your work', title: 'Define what should happen.' },
+  {
+    label: 'MirrorNeuron runtime',
+    title: 'Keep it running dependably.',
+    accent: true,
+  },
+  // Outside the runtime's scope, so it has no label, as in the diagram.
+  { title: 'Design a workflow', dashed: true },
+  { label: 'Your compute', title: 'Run where the work belongs.' },
+];
+
 export function WhyHero() {
   return (
     <>
@@ -174,7 +187,7 @@ export function WhyHero() {
           className="pointer-events-none absolute left-1/2 top-[-120px] -z-0 h-[380px] w-[720px] -translate-x-1/2 rounded-full bg-[#56ccf2]/[0.06] blur-[120px]"
           aria-hidden="true"
         />
-        <Button asChild variant="ghost" size="sm" className="mb-10 px-0 text-[#777671] hover:bg-transparent hover:text-white">
+        <Button asChild variant="ghost" size="sm" className="mb-10 px-0 text-mn-muted hover:bg-transparent hover:text-white">
           <Link href="/">
             <ArrowLeft className="h-4 w-4" />
             Back to Home
@@ -198,7 +211,38 @@ export function WhyHero() {
       </div>
 
       {/* Hero visual — the missing execution layer */}
-      <div className="mt-8 overflow-hidden rounded-2xl bg-[#0b0c0b]">
+      <div className="mt-10 grid gap-3 md:hidden">
+        {heroLayers.map((layer) => (
+          <div
+            key={layer.title}
+            className={`rounded-2xl border p-4 ${
+              layer.accent
+                ? 'border-[#56ccf2]/50 bg-[#10181f]'
+                : layer.dashed
+                  ? 'border-dashed border-white/20 bg-[#101111]'
+                  : 'border-white/[0.1] bg-[#141412]'
+            }`}
+          >
+            {layer.label ? (
+              <p
+                className={`mb-2 font-mono text-[0.68rem] uppercase tracking-[0.14em] ${
+                  layer.accent ? 'text-[#9be1fa]' : 'text-mn-muted'
+                }`}
+              >
+                {layer.label}
+              </p>
+            ) : null}
+            <p
+              className={`text-sm font-medium ${
+                layer.dashed ? 'text-[#aaa9a3]' : 'text-[#f4f2ed]'
+              }`}
+            >
+              {layer.title}
+            </p>
+          </div>
+        ))}
+      </div>
+      <div className="mt-8 hidden overflow-hidden rounded-2xl bg-[#0b0c0b] md:block">
         <svg
           viewBox="0 0 1100 444"
           className="h-auto w-full"

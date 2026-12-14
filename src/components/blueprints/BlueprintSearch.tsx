@@ -36,14 +36,8 @@ function matchesBlueprint(blueprint: Blueprint, query: string, category: string)
     blueprint.name,
     blueprint.summary,
     blueprint.category,
-    blueprint.folder,
-    blueprint.graphId,
-    blueprint.jobName,
     blueprint.command,
-    blueprint.recoveryMode,
-    blueprint.docs,
     blueprint.targetUsers,
-    blueprint.simulationType,
     blueprint.output,
     ...blueprint.tags,
     ...blueprint.runtimeFeatures,
@@ -108,7 +102,7 @@ export default function BlueprintSearch({
         <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
           <label className="relative block min-w-0">
             <span className="sr-only">Search blueprints</span>
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#66655f]" />
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-mn-muted" />
             <Input
               type="search"
               value={query}
@@ -130,7 +124,7 @@ export default function BlueprintSearch({
             />
           </label>
 
-          <p className="text-xs text-[#777671]" aria-live="polite">
+          <p className="text-xs text-mn-muted" aria-live="polite">
             {filteredBlueprints.length}
             {isFiltered ? ` of ${blueprints.length}` : ''} blueprint
             {filteredBlueprints.length === 1 ? '' : 's'}
@@ -155,11 +149,11 @@ export default function BlueprintSearch({
                 className={`inline-flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-xs transition-colors ${
                   category === item
                     ? 'border-[#56ccf2]/35 bg-[#56ccf2]/[0.08] text-[#e4f1fc]'
-                    : 'border-white/[0.1] text-[#777671] hover:border-white/20 hover:text-[#deddd8]'
+                    : 'border-white/[0.1] text-mn-muted hover:border-white/20 hover:text-[#deddd8]'
                 }`}
               >
                 {item}
-                <span className="font-mono text-[0.62rem] text-[#66655f]">
+                <span className="font-mono text-[0.62rem] text-mn-muted">
                   {count}
                 </span>
               </button>
@@ -177,14 +171,9 @@ export default function BlueprintSearch({
             <div className="flex items-start justify-between gap-5">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                 <Badge>{blueprint.category}</Badge>
-                {blueprint.daemon ? (
-                  <Badge variant="success">Daemon</Badge>
-                ) : null}
-                {blueprint.updatedAt ? (
-                  <span className="text-[0.66rem] text-[#66655f]">
-                    Updated {blueprint.updatedAt}
-                  </span>
-                ) : null}
+                <span className="font-mono text-[0.66rem] text-mn-muted">
+                  v{blueprint.version}
+                </span>
               </div>
 
               <TrackedLink
@@ -215,7 +204,7 @@ export default function BlueprintSearch({
 
               <dl className="mt-5 grid gap-4 border-t border-white/[0.08] pt-4 sm:grid-cols-2">
                 <div>
-                  <dt className="text-[0.65rem] uppercase tracking-[0.13em] text-[#66655f]">
+                  <dt className="text-[0.65rem] uppercase tracking-[0.13em] text-mn-muted">
                     For
                   </dt>
                   <dd className="mt-2 text-xs leading-5 text-[#888781]">
@@ -223,7 +212,7 @@ export default function BlueprintSearch({
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[0.65rem] uppercase tracking-[0.13em] text-[#66655f]">
+                  <dt className="text-[0.65rem] uppercase tracking-[0.13em] text-mn-muted">
                     Output
                   </dt>
                   <dd className="mt-2 text-xs leading-5 text-[#888781]">
@@ -262,7 +251,7 @@ export default function BlueprintSearch({
 
       {filteredBlueprints.length > 0 ? (
         <div className="mt-8 flex flex-col gap-4 border-t border-white/[0.1] pt-6 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-xs text-[#66655f]">
+          <p className="text-xs text-mn-muted">
             Showing {visibleBlueprints.length} of {filteredBlueprints.length}
           </p>
           {hasMoreBlueprints ? (

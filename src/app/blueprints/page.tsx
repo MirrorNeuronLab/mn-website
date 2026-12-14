@@ -1,13 +1,13 @@
 import BlueprintSearch from '@/components/blueprints/BlueprintSearch';
 import { PageHeader, PageShell } from '@/components/ui/page-shell';
-import { getBlueprintCategories, getBlueprints } from '@/lib/blueprints';
+import { getBlueprintCatalog } from '@/lib/blueprints';
 import { absoluteUrl, createMetadata, jsonLd } from '@/lib/site';
 
 export const metadata = createMetadata({
   title: 'Blueprints',
   path: '/blueprints',
   description:
-    'Browse runnable MirrorNeuron blueprints for durable agents, background workers, research loops, finance monitors, and other AI workflows you can customize.',
+    'Browse runnable MirrorNeuron blueprints for durable AI workflows: document review, human approval, checkpoint recovery, scheduling, and background workers.',
   keywords: [
     'MirrorNeuron blueprints',
     'on-edge AI workflow blueprints',
@@ -19,8 +19,7 @@ export const metadata = createMetadata({
 });
 
 export default async function BlueprintsPage() {
-  const blueprints = await getBlueprints();
-  const categories = getBlueprintCategories(blueprints);
+  const { blueprints, categories } = await getBlueprintCatalog();
 
   return (
     <PageShell>
@@ -50,10 +49,7 @@ export default async function BlueprintsPage() {
                   description: blueprint.summary,
                   codeRepository: blueprint.href,
                   keywords: blueprint.tags.join(', '),
-                  programmingLanguage: 'Python',
-                  ...(blueprint.updatedAt
-                    ? { dateModified: blueprint.updatedAt }
-                    : {}),
+                  version: blueprint.version,
                 };
 
                 return {
@@ -62,9 +58,6 @@ export default async function BlueprintsPage() {
                   name: blueprint.name,
                   description: blueprint.summary,
                   url: blueprint.href,
-                  ...(blueprint.updatedAt
-                    ? { dateModified: blueprint.updatedAt }
-                    : {}),
                   item: softwareSourceCode,
                 };
               }),

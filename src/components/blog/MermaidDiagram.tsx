@@ -105,7 +105,7 @@ export default function MermaidDiagram({
       >
         <Minus className="h-3.5 w-3.5" />
       </button>
-      <span className="w-11 text-center text-[0.65rem] tabular-nums text-[#777671]">
+      <span className="w-11 text-center text-[0.65rem] tabular-nums text-mn-muted">
         {Math.round(zoom * 100)}%
       </span>
       <button
@@ -157,7 +157,7 @@ export default function MermaidDiagram({
             dangerouslySetInnerHTML={{ __html: svg }}
           />
         ) : (
-          <div className="flex min-h-56 items-center justify-center font-sans text-sm text-[#777671]" aria-live="polite">
+          <div className="flex min-h-56 items-center justify-center font-sans text-sm text-mn-muted" aria-live="polite">
             Rendering diagram…
           </div>
         )}

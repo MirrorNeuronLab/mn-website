@@ -7,6 +7,8 @@ const contentDir = path.join(process.cwd(), 'src/content/blog');
 export interface BlogPostMeta {
   title: string;
   date: string;
+  /** Set when a published post changes in a way readers should know about. */
+  updated?: string;
   excerpt: string;
   author: string;
   tags: string[];

@@ -3,73 +3,43 @@ import { getSortedPostsData } from '@/lib/blog';
 import { absoluteUrl } from '@/lib/site';
 
 export default function sitemap(): MetadataRoute.Sitemap {
+  const posts = getSortedPostsData();
+  const postUpdates = posts.map((post) => post.updated ?? post.date).sort();
+
+  // Only list lastModified where a real date exists. Stamping every page with
+  // the build time teaches search engines to ignore the field.
   const staticRoutes: MetadataRoute.Sitemap = [
-    {
-      url: absoluteUrl('/'),
-      lastModified: new Date(),
-      changeFrequency: 'weekly',
-      priority: 1,
-      images: [
-        absoluteUrl('/opengraph-image'),
-        absoluteUrl('/on-edge/desktop.png'),
-        absoluteUrl('/on-edge/workstaion.png'),
-        absoluteUrl('/on-edge/cluster.png'),
-      ],
-    },
-    {
-      url: absoluteUrl('/privacy'),
-      lastModified: new Date(),
-      changeFrequency: 'yearly',
-      priority: 0.4,
-    },
-    {
-      url: absoluteUrl('/terms'),
-      lastModified: new Date(),
-      changeFrequency: 'yearly',
-      priority: 0.4,
-    },
-    {
-      url: absoluteUrl('/blog'),
-      lastModified: new Date(),
-      changeFrequency: 'weekly',
-      priority: 0.7,
-    },
-    {
-      url: absoluteUrl('/blueprints'),
-      lastModified: new Date(),
-      changeFrequency: 'weekly',
-      priority: 0.9,
-      images: [absoluteUrl('/opengraph-image')],
-    },
-    {
-      url: absoluteUrl('/why'),
-      lastModified: new Date(),
-      changeFrequency: 'monthly',
-      priority: 0.8,
-    },
+    { url: absoluteUrl('/'), changeFrequency: 'weekly', priority: 1 },
+    { url: absoluteUrl('/blueprints'), changeFrequency: 'weekly', priority: 0.9 },
+    { url: absoluteUrl('/why'), changeFrequency: 'monthly', priority: 0.8 },
     {
       url: absoluteUrl('/use-cases/finance'),
-      lastModified: new Date(),
       changeFrequency: 'monthly',
       priority: 0.8,
     },
     {
       url: absoluteUrl('/use-cases/science'),
-      lastModified: new Date(),
       changeFrequency: 'monthly',
       priority: 0.8,
     },
     {
       url: absoluteUrl('/use-cases/ai-worker'),
-      lastModified: new Date(),
       changeFrequency: 'monthly',
       priority: 0.8,
     },
+    {
+      url: absoluteUrl('/blog'),
+      lastModified: postUpdates.at(-1),
+      changeFrequency: 'weekly',
+      priority: 0.7,
+    },
+    { url: absoluteUrl('/privacy'), changeFrequency: 'yearly', priority: 0.4 },
+    { url: absoluteUrl('/terms'), changeFrequency: 'yearly', priority: 0.4 },
   ];
 
-  const blogRoutes: MetadataRoute.Sitemap = getSortedPostsData().map((post) => ({
+  const blogRoutes: MetadataRoute.Sitemap = posts.map((post) => ({
     url: absoluteUrl(`/blog/${post.slug}`),
-    lastModified: new Date(post.date),
+    lastModified: post.updated ?? post.date,
     changeFrequency: 'monthly',
     priority: 0.6,
   }));

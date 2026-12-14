@@ -14,7 +14,6 @@ type Capability = {
 type BlueprintLink = {
   title: string;
   text: string;
-  href: string;
   slug: string;
 };
 
@@ -97,7 +96,7 @@ export default function UseCasePage({
         </div>
 
         <div>
-          <div className="text-[0.66rem] font-medium uppercase tracking-[0.18em] text-[#777671]">
+          <div className="text-[0.66rem] font-medium uppercase tracking-[0.18em] text-mn-muted">
             What MirrorNeuron handles
           </div>
           <ol className="mt-4 border-t border-white/[0.12]">
@@ -106,7 +105,7 @@ export default function UseCasePage({
                 key={capability.title}
                 className="grid gap-3 border-b border-white/[0.1] py-6 sm:grid-cols-[2.5rem_1fr] sm:gap-5"
               >
-                <span className="font-mono text-[0.68rem] text-[#66655f]">
+                <span className="font-mono text-[0.68rem] text-mn-muted">
                   {String(index + 1).padStart(2, '0')}
                 </span>
                 <div>
@@ -136,7 +135,7 @@ export default function UseCasePage({
           {blueprints.map((blueprint) => (
             <TrackedLink
               key={blueprint.slug}
-              href={blueprint.href}
+              href={`${siteConfig.blueprintSourceUrl}/${blueprint.slug}`}
               target="_blank"
               rel="noreferrer"
               eventName="open_featured_blueprint"
@@ -150,7 +149,7 @@ export default function UseCasePage({
                 {blueprint.title}
               </h3>
               <p className="text-sm leading-6 text-[#888781]">{blueprint.text}</p>
-              <ArrowUpRight className="h-4 w-4 text-[#66655f] transition-colors group-hover:text-[#56ccf2]" />
+              <ArrowUpRight className="h-4 w-4 text-mn-muted transition-colors group-hover:text-[#56ccf2]" />
             </TrackedLink>
           ))}
         </div>

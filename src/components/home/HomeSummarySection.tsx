@@ -1,9 +1,11 @@
 import Link from 'next/link';
 import Image from 'next/image';
-import { Activity, ArrowDown, ArrowRight, Bot, Code2, Cpu, Database, Lock, Package, RotateCcw, Rocket, Save, Settings, ShieldCheck, UserCheck } from 'lucide-react';
+import { Activity, ArrowDown, ArrowRight, ArrowUpRight, Bot, Code2, Cpu, Database, Lock, Package, RotateCcw, Rocket, Save, Settings, ShieldCheck, UserCheck } from 'lucide-react';
+import TrackedLink from '@/components/TrackedLink';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Section } from '@/components/ui/section';
+import { siteConfig } from '@/lib/site';
 
 const runtimeCapabilities = [
   { label: 'Sandbox', icon: Package },
@@ -44,25 +46,25 @@ const useCases = [
     title: 'Deep knowledge work',
     tag: 'Long-running work',
     text: 'Research, analysis, and multi-step reasoning that can run for minutes or hours, preserve intermediate results, and resume without starting over.',
-    examples: ['Research', 'Analysis', 'Long-running agents'],
+    examples: ['Research', 'Analysis', 'Document review'],
     icon: Bot,
-    href: 'https://github.com/MirrorNeuronLab/mn-blueprints/tree/main/vc_assistant',
+    blueprint: { slug: 'vc_assistant', name: 'VC Assistant' },
   },
   {
     title: 'Decisions with humans in the loop',
     tag: 'Human-governed work',
-    text: 'Workflows where new information can change the plan and important actions need review, approval, or intervention — without losing state or history.',
-    examples: ['Review', 'Approval', 'Dynamic workflows'],
+    text: 'Pause before an important action, wait for someone to approve or reject it, and keep a record of the decision without losing state or history.',
+    examples: ['Review', 'Approval', 'Audit trail'],
     icon: ShieldCheck,
-    href: 'https://github.com/MirrorNeuronLab/mn-blueprints/tree/main/financial_advisor',
+    blueprint: { slug: 'demo_human_approval', name: 'Human Approval' },
   },
   {
     title: 'Local & edge execution',
     tag: 'Close to data & hardware',
-    text: 'Keep AI close to the data, devices, and systems it depends on. Run on private infrastructure, tolerate unreliable connectivity, and avoid mandatory cloud dependencies.',
-    examples: ['Private infrastructure', 'Edge AI', 'Physical systems'],
+    text: 'Keep AI close to the data, devices, and systems it depends on. Run on private infrastructure, or package a workflow for a machine with no internet connection.',
+    examples: ['Private infrastructure', 'Edge AI', 'Air-gapped'],
     icon: Cpu,
-    href: 'https://github.com/MirrorNeuronLab/mn-blueprints/tree/main/ros_amr_controller',
+    blueprint: { slug: 'demo_air_gapped', name: 'Air-Gapped Payload' },
   },
 ];
 
@@ -162,7 +164,7 @@ export function HomeSummarySection() {
                   <div className="mn-eyebrow-muted">
                     01 / Dependability
                   </div>
-                  <span className="flex h-6 w-6 items-center justify-center rounded-lg border border-white/10 bg-white/[0.03] text-[#777671] transition-colors group-hover:border-[#56ccf2]/30 group-hover:text-[#56ccf2]">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-lg border border-white/10 bg-white/[0.03] text-mn-muted transition-colors group-hover:border-[#56ccf2]/30 group-hover:text-[#56ccf2]">
                     <ShieldCheck className="h-3 w-3" aria-hidden="true" />
                   </span>
                 </div>
@@ -178,7 +180,7 @@ export function HomeSummarySection() {
                   <div className="mn-eyebrow-muted">
                     02 / Easy deployment
                   </div>
-                  <span className="flex h-6 w-6 items-center justify-center rounded-lg border border-white/10 bg-white/[0.03] text-[#777671] transition-colors group-hover:border-[#56ccf2]/30 group-hover:text-[#56ccf2]">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-lg border border-white/10 bg-white/[0.03] text-mn-muted transition-colors group-hover:border-[#56ccf2]/30 group-hover:text-[#56ccf2]">
                     <Rocket className="h-3 w-3" aria-hidden="true" />
                   </span>
                 </div>
@@ -194,7 +196,7 @@ export function HomeSummarySection() {
                   <div className="mn-eyebrow-muted">
                     03 / Control
                   </div>
-                  <span className="flex h-6 w-6 items-center justify-center rounded-lg border border-white/10 bg-white/[0.03] text-[#777671] transition-colors group-hover:border-[#56ccf2]/30 group-hover:text-[#56ccf2]">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-lg border border-white/10 bg-white/[0.03] text-mn-muted transition-colors group-hover:border-[#56ccf2]/30 group-hover:text-[#56ccf2]">
                     <Lock className="h-3 w-3" aria-hidden="true" />
                   </span>
                 </div>
@@ -225,7 +227,7 @@ export function HomeSummarySection() {
 
           <div className="mx-auto mt-12 max-w-3xl mn-panel">
             {/* Header row */}
-            <div className="hidden border-b border-white/[0.08] bg-white/[0.02] px-6 py-3 sm:grid sm:grid-cols-[1fr_1.8fr] sm:items-center sm:gap-6 font-mono text-[0.68rem] uppercase tracking-[0.14em] text-[#777671]">
+            <div className="hidden border-b border-white/[0.08] bg-white/[0.02] px-6 py-3 sm:grid sm:grid-cols-[1fr_1.8fr] sm:items-center sm:gap-6 font-mono text-[0.68rem] uppercase tracking-[0.14em] text-mn-muted">
               <div>Approach</div>
               <div>Best when</div>
             </div>
@@ -265,11 +267,16 @@ export function HomeSummarySection() {
 
           <div className="mt-12 grid gap-5 md:grid-cols-3">
             {useCases.map((useCase) => (
-              <Link
+              <TrackedLink
                 key={useCase.title}
-                href={useCase.href}
+                href={`${siteConfig.blueprintSourceUrl}/${useCase.blueprint.slug}`}
                 target="_blank"
                 rel="noreferrer"
+                eventName="open_featured_blueprint"
+                eventParams={{
+                  location: 'home_use_cases',
+                  blueprint: useCase.blueprint.slug,
+                }}
                 className="group flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#11110f]/80 p-5 backdrop-blur-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-white/[0.2] hover:bg-[#141412] sm:p-6"
               >
                 <div>
@@ -303,10 +310,10 @@ export function HomeSummarySection() {
                 </div>
 
                 <div className="mt-6 pt-4 border-t border-white/[0.06] flex items-center justify-between text-xs text-[#56ccf2]">
-                  <span>Run a sample</span>
-                  <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1" />
+                  <span>Example: {useCase.blueprint.name}</span>
+                  <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </div>
-              </Link>
+              </TrackedLink>
             ))}
           </div>
 

@@ -56,7 +56,7 @@ function CodeBlockShell({
           <span className="h-2 w-2 rounded-full bg-white/15" />
           <span className="h-2 w-2 rounded-full bg-white/15" />
         </div>
-        <span className="text-[0.65rem] font-medium uppercase tracking-[0.16em] text-[#66655f]">
+        <span className="text-[0.65rem] font-medium uppercase tracking-[0.16em] text-mn-muted">
           {language || 'text'}
         </span>
       </div>
@@ -218,7 +218,7 @@ function MdxTable({
 }: HTMLAttributes<HTMLTableElement>) {
   return (
     <BlogFigure label="Table" contentClassName="bg-[#0d0e0d]">
-      <div className="flex items-center justify-end border-b border-white/[0.07] px-4 py-2 text-[0.65rem] text-[#66655f] sm:hidden">
+      <div className="flex items-center justify-end border-b border-white/[0.07] px-4 py-2 text-[0.65rem] text-mn-muted sm:hidden">
         <MoveHorizontal className="mr-1.5 h-3 w-3" aria-hidden="true" />
         Scroll to compare
       </div>

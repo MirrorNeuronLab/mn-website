@@ -159,7 +159,7 @@ export default function SiteHeader() {
               </nav>
 
               <div>
-                <div className="mb-2 text-[0.65rem] font-medium uppercase tracking-[0.18em] text-[#777671]">
+                <div className="mb-2 text-[0.65rem] font-medium uppercase tracking-[0.18em] text-mn-muted">
                   Use cases
                 </div>
                 <div className="grid">
@@ -172,7 +172,7 @@ export default function SiteHeader() {
                         className="border-b border-white/[0.08] py-3"
                       >
                         <div className="text-sm text-[#deddd8]">{item.title}</div>
-                        <div className="mt-1 text-xs leading-5 text-[#777671]">
+                        <div className="mt-1 text-xs leading-5 text-mn-muted">
                           {item.description}
                         </div>
                       </TrackedLink>
@@ -182,7 +182,7 @@ export default function SiteHeader() {
               </div>
 
               <div>
-                <div className="mb-3 text-[0.65rem] font-medium uppercase tracking-[0.18em] text-[#777671]">
+                <div className="mb-3 text-[0.65rem] font-medium uppercase tracking-[0.18em] text-mn-muted">
                   Community
                 </div>
                 <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm text-[#aaa9a3]">
