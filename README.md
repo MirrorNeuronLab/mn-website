@@ -21,7 +21,7 @@ Open <http://localhost:3000>. Read [AGENTS.md](AGENTS.md) for messaging, design 
 | Blog posts | `src/content/blog/*.mdx`, with covers in `public/blog/` |
 | Blueprint catalog | Loaded hourly from [mn-blueprints](https://github.com/MirrorNeuronLab/mn-blueprints) by `src/lib/blueprints.ts` |
 | Saved catalog, used when GitHub is unreachable | `src/content/blueprints/blueprints.jsonl` |
-| Installer scripts | `public/install.sh`, `public/uninstall.sh` |
+| Installer scripts | `public/install.sh`, `public/install.ps1`, `public/uninstall.sh`, `public/uninstall.ps1` |
 
 Post frontmatter needs `title`, `date`, `excerpt`, `author` and `tags`. Add `updated` when a published post changes in a way readers should know about. A tag becomes a filter on the blog page once two posts use it.
 

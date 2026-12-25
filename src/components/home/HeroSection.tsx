@@ -2,7 +2,7 @@ import { ArrowRight } from 'lucide-react';
 import TrackedLink from '@/components/TrackedLink';
 import { WorkflowBackground } from './WorkflowBackground';
 import { Button } from '@/components/ui/button';
-import ShellCommand from '@/components/ui/shell-command';
+import InstallCommand from '@/components/ui/install-command';
 import { siteConfig } from '@/lib/site';
 
 export function HeroSection() {
@@ -35,11 +35,9 @@ export function HeroSection() {
             overhead of Airflow or Temporal.
           </p>
 
-          <ShellCommand
-            command={siteConfig.installCommand}
+          <InstallCommand
             label="Install"
-            eventName="copy_install_command"
-            eventParams={{ location: 'hero' }}
+            location="hero"
             variant="compact"
             className="mx-auto mt-8 max-w-xl text-left"
           />
@@ -76,10 +74,23 @@ export function HeroSection() {
             </Button>
           </div>
 
-          <div className="mt-7 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 text-xs text-[#c9c8c2] [text-shadow:0_1px_14px_rgba(0,0,0,0.85)]">
+          <div className="mt-7 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-2 text-xs text-[#c9c8c2] [text-shadow:0_1px_14px_rgba(0,0,0,0.85)]">
+            <TrackedLink
+              href={siteConfig.changelogUrl}
+              target="_blank"
+              rel="noreferrer"
+              eventName="open_releases"
+              eventParams={{ location: 'hero', version: siteConfig.version }}
+              className="rounded-full border border-[#56ccf2]/35 bg-[#56ccf2]/10 px-2.5 py-0.5 font-mono text-[0.7rem] text-[#9be1fa] backdrop-blur-sm transition-colors hover:border-[#56ccf2]/55 hover:text-white"
+            >
+              {siteConfig.version}
+            </TrackedLink>
+            <span aria-hidden="true" className="hidden sm:inline">·</span>
+            <span className="rounded-full border border-white/15 bg-white/[0.05] px-2.5 py-0.5 font-mono text-[0.7rem] text-[#f4f2ed] backdrop-blur-sm">
+              macOS · Linux · Windows
+            </span>
+            <span aria-hidden="true" className="hidden sm:inline">·</span>
             <span className="font-mono">MIT licensed</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono">macOS, Linux &amp; WSL2</span>
           </div>
 
           </div>

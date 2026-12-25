@@ -18,7 +18,8 @@ const siteSchema = {
       '@type': 'SoftwareApplication',
       name: siteConfig.name,
       applicationCategory: 'DeveloperApplication',
-      operatingSystem: 'macOS, Linux, Windows via WSL2',
+      operatingSystem: 'macOS, Linux, Windows',
+      softwareVersion: siteConfig.versionNumber,
       isAccessibleForFree: true,
       license: 'https://opensource.org/license/mit',
       author: {

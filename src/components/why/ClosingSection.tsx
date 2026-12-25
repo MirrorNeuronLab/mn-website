@@ -1,5 +1,4 @@
-import ShellCommand from '@/components/ui/shell-command';
-import { siteConfig } from '@/lib/site';
+import InstallCommand from '@/components/ui/install-command';
 
 export function ClosingSection() {
   return (
@@ -10,12 +9,13 @@ export function ClosingSection() {
       >
         Try it now
       </h2>
-      <div className="mx-auto mt-8 max-w-lg">
-        <ShellCommand
-          command={siteConfig.installCommand}
+      <p className="mt-3 text-center font-mono text-xs text-mn-muted">
+        macOS · Linux · Windows
+      </p>
+      <div className="mx-auto mt-6 max-w-xl">
+        <InstallCommand
           label="Install MirrorNeuron"
-          eventName="copy_install_command"
-          eventParams={{ location: 'why_close' }}
+          location="why_close"
           copyControl="icon"
           variant="compact"
         />

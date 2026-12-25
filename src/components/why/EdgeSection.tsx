@@ -83,7 +83,7 @@ export function EdgeSection() {
             Start with one machine. Add more when needed.
           </h3>
           <p className="mx-auto mt-5 max-w-xl text-sm leading-7 text-[#888781] sm:text-base">
-            Connect your machines into one resource pool.
+            Connect Mac, Linux, and Windows machines into one resource pool.
           </p>
         </div>
 

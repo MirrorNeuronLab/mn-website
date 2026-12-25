@@ -135,7 +135,7 @@ export function HomeSummarySection() {
                     Your compute
                   </div>
                   <div className="mt-1 text-sm font-medium text-[#f4f2ed]">
-                    macOS · Linux · WSL2
+                    macOS · Linux · Windows
                   </div>
                   <div className="mt-1 font-mono text-[0.65rem] text-[#888781]">
                     one machine or cluster

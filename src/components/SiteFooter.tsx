@@ -44,8 +44,24 @@ export default function SiteFooter() {
           <p className="mt-3 max-w-xs text-sm leading-6 text-mn-muted">
             Your AI on your machines.
           </p>
-          <div className="mt-8 text-xs text-mn-muted">
-            © {new Date().getFullYear()} {siteConfig.legalName}
+          <div className="mt-8 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-mn-muted">
+            <span>© {new Date().getFullYear()} {siteConfig.legalName}</span>
+            <span aria-hidden="true">·</span>
+            <TrackedLink
+              href={siteConfig.changelogUrl}
+              target="_blank"
+              rel="noreferrer"
+              eventName="click_footer_link"
+              eventParams={{
+                label: siteConfig.version,
+                destination: siteConfig.changelogUrl,
+                external: true,
+                cta_group: 'footer',
+              }}
+              className="font-mono text-[#aaa9a3] transition-colors hover:text-white"
+            >
+              {siteConfig.version}
+            </TrackedLink>
           </div>
         </div>
 
