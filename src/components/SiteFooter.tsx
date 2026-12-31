@@ -44,6 +44,18 @@ export default function SiteFooter() {
           <p className="mt-3 max-w-xs text-sm leading-6 text-mn-muted">
             Your AI on your machines.
           </p>
+          <p className="mt-3 max-w-xs text-sm leading-6 text-mn-muted">
+            MirrorNeuron is the foundation for{' '}
+            <a
+              href="https://otterdesk.app"
+              target="_blank"
+              rel="noreferrer"
+              className="underline underline-offset-4 hover:text-white"
+            >
+              OtterDesk
+            </a>
+            , its desktop app.
+          </p>
           <div className="mt-8 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-mn-muted">
             <span>© {new Date().getFullYear()} {siteConfig.legalName}</span>
             <span aria-hidden="true">·</span>
