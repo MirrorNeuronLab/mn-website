@@ -21,7 +21,7 @@ export function DesktopAppSection() {
     <Section id="desktop-app" className="border-t border-white/10">
       <div className="mn-container grid items-center gap-10 lg:grid-cols-2">
         <div>
-          <h2 className="mn-section-title">Use MirrorNeuron on your desktop</h2>
+          <h2 className="mn-section-title">Use MirrorNeuron on our desktop app</h2>
           <p className="mn-section-lede">
             Download OtterDesk, our desktop app for MirrorNeuron. Choose an AI
             co-worker, give it a task, and follow each step on your own machine.
