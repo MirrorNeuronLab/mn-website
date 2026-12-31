@@ -1,3 +1,4 @@
+import { DesktopAppSection } from '@/components/home/DesktopAppSection';
 import { HeroSection } from '@/components/home/HeroSection';
 import { HomeSummarySection } from '@/components/home/HomeSummarySection';
 import { QuickstartSection } from '@/components/home/QuickstartSection';
@@ -73,6 +74,7 @@ export default function Home() {
       <main className="mn-home selection:bg-blue-500/30">
         <HeroSection />
         <HomeSummarySection />
+        <DesktopAppSection />
         <QuickstartSection />
       </main>
     </>

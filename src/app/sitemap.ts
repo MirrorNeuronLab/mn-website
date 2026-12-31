@@ -11,6 +11,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
   const staticRoutes: MetadataRoute.Sitemap = [
     { url: absoluteUrl('/'), changeFrequency: 'weekly', priority: 1 },
     { url: absoluteUrl('/blueprints'), changeFrequency: 'weekly', priority: 0.9 },
+    { url: absoluteUrl('/desktop-app'), changeFrequency: 'monthly', priority: 0.8 },
     { url: absoluteUrl('/why'), changeFrequency: 'monthly', priority: 0.8 },
     {
       url: absoluteUrl('/use-cases/finance'),

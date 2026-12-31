@@ -35,6 +35,7 @@ export const siteConfig = {
 export const primaryNav = [
   { label: 'Why', href: '/why' },
   { label: 'Blueprints', href: '/blueprints' },
+  { label: 'Desktop App', href: '/desktop-app' },
   { label: 'Blog', href: '/blog' },
   { label: 'Docs', href: siteConfig.docsUrl, external: true },
 ];
