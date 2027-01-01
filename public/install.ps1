@@ -280,6 +280,50 @@ Home: $env:USERPROFILE\.mn. Set MN_HOME to choose another directory.
         return $machines | Select-Object -First 1
     }
 
+    # Windows can reserve a range of ports while WSL starts. If the machine's SSH port is in
+    # that range, WSL cannot forward it: the machine runs, but refuses every connection.
+    function Test-BlockedPort([int]$Port) {
+        $listener = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Loopback), $Port
+        try {
+            $listener.Start()
+            return $false
+        } catch {
+            # A port in normal use reports AddressAlreadyInUse.
+            if ($_.Exception.GetBaseException().SocketErrorCode -ne 'AccessDenied') { return $false }
+        } finally {
+            $listener.Stop()
+        }
+        # Never report a port that answers.
+        $client = New-Object Net.Sockets.TcpClient
+        try {
+            $client.Connect('127.0.0.1', $Port)
+            return $false
+        } catch {
+            return $true
+        } finally {
+            $client.Close()
+        }
+    }
+
+    # Start the machine if needed, and return the exit code of Podman.
+    function Open-PodmanMachine([string]$Podman, [string]$Machine, [bool]$Running) {
+        $code = 0
+        if (-not $Running) {
+            Write-Step 'Starting the Podman machine'
+            & $Podman machine start $Machine | Out-Host
+            $code = $LASTEXITCODE
+        }
+        $port = (& $Podman machine inspect --format '{{.SSHConfig.Port}}' $Machine | Out-String).Trim()
+        if ($LASTEXITCODE -eq 0 -and $port -match '^\d+$' -and (Test-BlockedPort $port)) {
+            Write-Caution "Windows reserved port $port, which the Podman machine uses. The machine restarts on another port."
+            & $Podman machine stop $Machine | Out-Host
+            # Podman replaces an unavailable port only when it starts a stopped machine.
+            if ($LASTEXITCODE -eq 0) { & $Podman machine start $Machine | Out-Host }
+            $code = $LASTEXITCODE
+        }
+        return $code
+    }
+
     function Start-PodmanMachine([string]$Podman) {
         if (-not (Get-Command ssh.exe -CommandType Application -ErrorAction SilentlyContinue)) {
             Stop-Install 'The Windows OpenSSH client is missing, and Podman needs it.' 'Add "OpenSSH Client" under Settings > System > Optional features, then rerun the installer.'
@@ -296,12 +340,8 @@ Home: $env:USERPROFILE\.mn. Set MN_HOME to choose another directory.
         if (-not $machine) {
             Stop-Install 'The Podman machine is missing after setup.' 'Run podman machine list, then rerun the installer.'
         }
-        if (-not $machine.Running) {
-            Write-Step 'Starting the Podman machine'
-            & $Podman machine start $machine.Name | Out-Host
-            if ($LASTEXITCODE -ne 0) {
-                Stop-Install 'The Podman machine did not start.' "Run podman machine start $($machine.Name) and resolve its error."
-            }
+        if ((Open-PodmanMachine $Podman $machine.Name $machine.Running) -ne 0) {
+            Stop-Install 'The Podman machine did not start.' "Run podman machine stop $($machine.Name), then podman machine start $($machine.Name), and resolve its error."
         }
         Write-Success "The Podman machine $($machine.Name) is running"
         return $machine.Name
@@ -531,6 +571,10 @@ Home: $env:USERPROFILE\.mn. Set MN_HOME to choose another directory.
         '*) [ -e $conf ] || { mkdir -p ${conf%/*} && ' +
         'printf \[containers\]\\ncgroups=\\047disabled\\047\\n > $conf && changed=1; } || exit; ' +
         'echo This WSL release does not support container limits. Jobs run without them. ;; esac; ' +
+        # WSL passes on the DNS search domains of Windows. If the server of one does not answer, as
+        # with two VPNs, each lookup between the containers takes 10 seconds and Core gives up.
+        'dns=${conf%/*}/90-mirror-neuron-dns.conf; [ -e $dns ] || { mkdir -p ${dns%/*} && ' +
+        'printf \[containers\]\\ndns_searches=\[\\047.\\047\]\\n > $dns && changed=1; } || exit; ' +
         # Mirrored networking uses the only seccomp listener that Linux allows, and the sandbox
         # of a Docker worker needs its own.
         'mode=$(wslinfo --networking-mode 2>/dev/null); [ x$mode != xmirrored ] || ' +
